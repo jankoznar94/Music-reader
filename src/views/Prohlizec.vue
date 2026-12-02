@@ -401,6 +401,34 @@
       <button class="zp-btn" @click="rotateBy(90)" title="Otočit vpravo o 90°">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>
       </button>
+      <!-- UKLÁDÁNÍ ZOBRAZENÍ PŘÍMO V PANELU ROTACE (Jan, Dec 2026):
+           „Zobrazení menu preferencí po rotaci nefunguje. Bylo by lepší ho
+           zobrazit rovnou zároveň s menu pro rotaci. Třeba pod něj.“
+           Panel rotace se otvírá SÁM tříprstým gestem, takže ukládací ikony
+           (zobrazení stránky / celé skladby) jsou po otočení vždy po ruce —
+           bez druhého okna a bez spoléhání na konec dotyku. -->
+      <div class="prefs-row rot-prefs-row">
+        <div class="prefs-slot">
+          <button class="zp-btn prefs-icon" :class="{ on: hasSavedPageView }"
+                  @click="savePageViewAsDefault" title="Uložit zobrazení této stránky">
+            <svg width="18" height="18" viewBox="0 0 24 24" :fill="hasSavedPageView ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h11l5 5v13H4z"/><path d="M15 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>
+          </button>
+          <button v-if="hasSavedPageView" class="prefs-trash-badge" @click="deletePageView"
+                  title="Smazat uložené zobrazení této stránky">
+            <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l1 13h9l1-13"/></svg>
+          </button>
+        </div>
+        <div class="prefs-slot">
+          <button class="zp-btn prefs-icon" :class="{ on: hasSavedZoom }"
+                  @click="saveZoomAsDefault" title="Uložit zobrazení celé skladby">
+            <svg width="18" height="18" viewBox="0 0 24 24" :fill="hasSavedZoom ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.6 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z"/></svg>
+          </button>
+          <button v-if="hasSavedZoom" class="prefs-trash-badge" @click="deleteSongView"
+                  title="Smazat výchozí zobrazení celé skladby">
+            <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l1 13h9l1-13"/></svg>
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- Panel ULOŽENÍ (Sdílet) — vlastní nabídka tlačítka diskety v liště.
@@ -6945,9 +6973,10 @@ function onTouchEnd(e) {
   // preference a uložit to.“
   if (r3 || rotG) {
     refreshAfterRotation(true);
-    const rot0 = r3 ? r3.rot0 : rotG.rot0;
-    const turned = Math.abs(angleDelta(rot.value, rot0)) >= 0.5;
-    if (turned) openPrefsAfterRotation();
+    // Ukládací ikony jsou nově PŘÍMO v panelu rotace (viz template), takže se
+    // žádné druhé okno neotvírá. Jen se poznamená konec gesta, aby případný
+    // kompatibilitní `click` hned nelistoval / nezavíral panely.
+    _rotEndedAt = Date.now();
     return;
   }
   // Dvouprstové gesto: po zoomu/posunu není co dorovnávat, ale cache se dorovná
@@ -7051,20 +7080,10 @@ function closeGesturePanels() {
   prefsPanelOpen.value = false;
   sharePanelOpen.value = false;
 }
-// Po rotačním gestu se panel ROTACE vymění za panel PREFERENCÍ ZOBRAZENÍ
-// (Jan, Dec 2026) — v něm jsou ikony „uložit zobrazení stránky / skladby“,
-// takže uživatel hned po otočení uloží pozici a nemusí nic otevírat ručně.
-// `_rotEndedAt` tlumí kompatibilitní `click`, který prohlížeč po dotyku může
-// vyhodit: ten by jinak panely hned zase zavřel (nebo v okraji otočil stránku).
+// Konec rotačního gesta jen ztlumí kompatibilitní `click`, který prohlížeč po
+// dotyku může vyhodit (jinak by hned zase zavřel panely nebo otočil stránku).
+// Ukládací ikony jsou v panelu rotace samotném, žádné druhé okno se neotevírá.
 let _rotEndedAt = 0;
-function openPrefsAfterRotation() {
-  _rotEndedAt = Date.now();
-  rotPanelOpen.value = false;
-  prefsPanelOpen.value = true;
-  pagesPanelOpen.value = false;
-  pagesListOpen.value = false;
-  disarmReset();
-}
 
 // Tap: okraje → listování (jen mimo anotaci, tlačítka, lištu a formuláře).
 // Pero klepnutím NElístuje — listuje se jen prstem (Jan: „anotace se dělají perem,
@@ -11921,7 +11940,15 @@ async function deleteBookmark(b) {
 
 /* Panel rotace — na užším displeji se řada tlačítek musí vejít, proto povolíme
    zalomení (zoom panel má prvků málo a zůstává v jednom řádku). */
-.rot-panel { flex-wrap: wrap; justify-content: center; max-width: min(96vw, 620px); }
+.rot-panel { flex-wrap: wrap; justify-content: center; max-width: min(96vw, 620px);
+  /* Šířku urči obsahem, ne zbytkem do pravého okraje: absolutně umístěný box
+     s left:50% má „available width“ jen 400 px na 800px displeji, takže se
+     rotační tlačítka zbytečně lámala do tří řádků. */
+  width: max-content; }
+/* Řada ukládacích ikon POD otočením (Jan, Dec 2026) — vlastní řádek na plnou
+   šířku panelu, vycentrovaný, stejné ikony jako v menu preferencí. */
+.rot-panel .rot-prefs-row { flex-basis: 100%; justify-content: center; }
+.rot-panel .rot-prefs-row .prefs-icon { width: 40px; height: 40px; }
 /* Nabídka uložení (tlačítko diskety) — dvě plochá tlačítka s popisem. */
 .share-panel { flex-wrap: wrap; justify-content: center; max-width: min(96vw, 420px); }
 .share-panel .ap-share-btn { min-height: 40px; }

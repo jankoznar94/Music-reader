@@ -19,6 +19,7 @@ STATE = ("(() => { const r = document.querySelector('.rotor');"
          " const m = r ? new DOMMatrix(getComputedStyle(r).transform) : null;"
          " return { prefs: !!document.querySelector('.prefs-panel'),"
          "          rot: !!document.querySelector('.rot-panel'),"
+         "          saves: document.querySelectorAll('.rot-prefs-row .prefs-icon').length,"
          "          deg: m ? +(Math.atan2(m.b, m.a) * 180 / Math.PI).toFixed(2) : 0 }; })()")
 
 
@@ -51,8 +52,8 @@ async def main():
         await rotate3(h, v["cx"], v["cy"])
         st = await h.ev(STATE)
         ok("živá appka: rotace proběhla", abs(st["deg"]) >= 10, st)
-        ok("živá appka: okno preferencí se otevřelo samo", st["prefs"] is True, st)
-        ok("živá appka: panel Rotace je pryč", st["rot"] is False, st)
+        ok("živá appka: panel rotace zůstal otevřený", st["rot"] is True, st)
+        ok("živá appka: ukládací ikony jsou v něm (2)", st["saves"] >= 2, st)
     return ok.report()
 
 

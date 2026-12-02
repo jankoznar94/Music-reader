@@ -37,6 +37,8 @@ PANEL_STATE = r"""
   return {
     prefs: q('.prefs-panel'),
     rot: q('.rot-panel'),
+    saveIcons: document.querySelectorAll('.rot-prefs-row .prefs-icon').length,
+    savedOn: !!document.querySelector('.rot-prefs-row .prefs-icon.on'),
     deg: mr ? +(Math.atan2(mr.b, mr.a) * 180 / Math.PI).toFixed(2) : 0,
     counter: ((document.querySelector('.tb-page') || {}).textContent || '').replace(/\s+/g, ' ').trim(),
     bnNext: ins[0] ? ins[0].value : null,
@@ -99,8 +101,17 @@ async def main():
 
         st = await h.ev(PANEL_STATE)
         ok("1 rotace proběhla (≥ 10°)", abs(st["deg"]) >= 10, f"deg={st['deg']}")
-        ok("1 okno PREFERENCÍ se otevřelo samo", st["prefs"] is True, st)
-        ok("1 panel Rotace je pryč", st["rot"] is False, st)
+        ok("1 panel Rotace zůstal otevřený", st["rot"] is True, st)
+        ok("1 ukládací ikony jsou v panelu rotace",
+           st["saveIcons"] >= 2, f"ikony={st['saveIcons']}")
+        ok("1 žádné druhé okno preferencí se neotvírá", st["prefs"] is False, st)
+        # klepnutí na „Uložit zobrazení této stránky“ v panelu rotace opravdu uloží
+        saved = await h.ev("(() => { const b = document.querySelector('.rot-prefs-row .prefs-icon');"
+                           " if (!b) return 'missing'; b.click(); return 'ok'; })()")
+        await asyncio.sleep(0.6)
+        st2 = await h.ev(PANEL_STATE)
+        ok("1 ikona v panelu rotace uloží zobrazení stránky",
+           saved == "ok" and st2["savedOn"] is True, f"{saved} {st2}")
 
         # ------------------------------------------------------- 2) krok číslování
         await h.ev("(() => { const d = window.__barDev;"
