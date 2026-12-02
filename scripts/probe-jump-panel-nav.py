@@ -73,9 +73,11 @@ async def main():
         await h.set_tablet(800, 1280, 2)
 
         # --- 1. Okno Skoků otevřené, listování okrajem musí fungovat ---------
-        await h.ev("(() => { const b = [...document.querySelectorAll('.tb-btn')]"
-                   ".find(x => (x.title || '').startsWith('Vytvořit skok'));"
-                   " if (b) b.click(); return !!b; })()")
+        # Tlačítko „Vytvořit skok“ ze staré horní lišty už neexistuje (lišta se
+        # přesunula do svislých skupin) — otevíráme stejnou funkcí appky.
+        await h.ev("(() => { const d = window.__barDev;"
+                   " if (!d.jumpMode.value) d.toggleJumpMode();"
+                   " return d.jumpMode.value; })()")
         await asyncio.sleep(0.5)
         ok("okno Skoků se otevřelo", await panel_open(h))
 
@@ -168,8 +170,9 @@ async def main():
                bool(await h.ev("!!document.querySelector('.jump-target-mark.flash')")))
 
         # --- 6. Úprava existujícího skoku ------------------------------------
-        await h.ev("""(() => { const b = [...document.querySelectorAll('.tb-btn')]
-            .find(x => (x.title || '').startsWith('Vytvořit skok')); if (b) b.click(); return 1; })()""")
+        await h.ev("(() => { const d = window.__barDev;"
+                   " if (!d.jumpMode.value) d.toggleJumpMode();"
+                   " return d.jumpMode.value; })()")
         await asyncio.sleep(0.5)
         await h.ev("""(() => { const b = document.querySelector('[data-panel="jump"] .jp-item .jp-del');
             if (b) b.click(); return !!b; })()""")

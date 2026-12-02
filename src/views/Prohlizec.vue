@@ -695,20 +695,15 @@
           />
         </g>
 
-        <!-- Umisťování tlačítka skoku: náhled nasbíraných bodů a obdélníku -->
-        <g v-if="jumpPlaceMode && jumpPlacePoints.length" class="wedge-preview">
+        <!-- Umisťování tlačítka skoku: náhled TAŽENÉHO obdélníku (rectangle
+             select). Táhne se z rohu do rohu — tlačítko pak má přesně ty
+             rozměry, které uživatel vidí. -->
+        <g v-if="jumpPlaceMode && jumpDragRect" class="wedge-preview">
           <rect
-            v-if="jumpPlacePoints.length >= 2"
-            :x="Math.min(jumpPlacePoints[0].x, jumpPlacePoints[1].x)"
-            :y="Math.min(jumpPlacePoints[0].y, jumpPlacePoints[1].y)"
-            :width="Math.max(60, (jumpPlacePoints.length >= 3 ? jumpPlacePoints[2].x : jumpPlacePoints[0].x + 80) - jumpPlacePoints[0].x)"
-            :height="Math.abs(jumpPlacePoints[1].y - jumpPlacePoints[0].y)"
-            fill="none" stroke="var(--accent,#d8a657)" stroke-width="2" stroke-dasharray="6 4" rx="4"
-          />
-          <circle
-            v-for="(pt, i) in jumpPlacePoints" :key="'jp'+i"
-            :cx="pt.x" :cy="pt.y" r="8"
-            fill="none" stroke="var(--accent,#d8a657)" stroke-width="2.5"
+            :x="jumpDragRect.x" :y="jumpDragRect.y"
+            :width="jumpDragRect.w" :height="jumpDragRect.h"
+            fill="rgba(216,166,87,0.10)" stroke="var(--accent,#d8a657)" stroke-width="2"
+            stroke-dasharray="6 4" rx="4"
           />
         </g>
 
@@ -847,7 +842,11 @@
       <!-- NÁHLED umístění: hned po naklepání tří bodů je vidět, kde a jak velké
            tlačítko bude. Dřív se ukázalo až po uložení skoku — uživatel tedy
            po "Umístění: hotovo" neviděl nic a nevěděl, co se stalo. -->
-      <div v-if="jumpPlace" class="jump-on-page" :class="{ 'edit-mode': (annotMode && tool === 'edit') || jumpSel }">
+      <!-- DUCH TLAČÍTKA JEN NA SVÉ STRÁNCE (Jan, Dec 2026): „Když vložím
+           tlačítko na startovní stránku, zůstane tam viset i když listuji na
+           další stránky, abych umístil cíl.“ Náhled se proto kreslí jen na
+           stránce, kam byl obdélník položen — jinak putuje přes celou skladbu. -->
+      <div v-if="jumpPlace && jumpPlace.page === currentPage" class="jump-on-page" :class="{ 'edit-mode': (annotMode && tool === 'edit') || jumpSel }">
         <div class="jump-on-btn preview" :style="jumpBoxStyle({ place: jumpPlace, color: jumpColor })">
           {{ (jumpLabel || '').trim() || 'Skok' }}
         </div>
@@ -971,7 +970,7 @@
     <!-- Nápověda při umisťování — malá lišta, aby nezakrývala noty, na které se klepá -->
     <div v-if="jumpPlaceMode" class="jp-place-hint">
       <span>{{ jumpPlaceHint }}</span>
-      <span class="jp-place-count">{{ jumpPlacePoints.length }}/3 · str. {{ withOffset(dispPage(currentPage)) }}</span>
+      <span class="jp-place-count">str. {{ withOffset(dispPage(currentPage)) }}</span>
     </div>
     <!-- Nápověda při označování CÍLE skoku (kam po skoku začít hrát) -->
     <div v-if="jumpTargetMode" class="jp-place-hint">
@@ -1138,7 +1137,7 @@
            Uživatel často potřebuje tlačítko tam, kde mu končí noty, ne na okraji displeje. -->
       <div class="jp-row">
         <button class="jp-btn" @click="startJumpPlace" :class="{ on: jumpPlaceMode }">
-          {{ jumpPlaceMode ? 'Umísťuji… (' + jumpPlacePoints.length + '/3)' : (jumpPlace ? 'Tlačítko: umístěno' : 'Umístit tlačítko na noty') }}
+          {{ jumpPlaceMode ? 'Umísťuji… (táhni obdélník)' : (jumpPlace ? 'Tlačítko: umístěno' : 'Umístit tlačítko na noty') }}
         </button>
         <button v-if="jumpPlace" class="jp-btn" @click="jumpPlace = null" title="Zrušit umístění">✕</button>
       </div>
@@ -2178,7 +2177,7 @@
     </div>
 
     <!-- Sběr bodů zobáčku (crescendo / decrescendo) -->
-    <div v-if="wedgePoints.length || (tool === 'highlighter' && hlPoints.length)" class="wedge-overlay">
+    <div v-if="wedgePoints.length || (tool === 'highlighter' && hlMode !== 'drag' && hlPoints.length)" class="wedge-overlay">
       <div class="wedge-hint">{{ wedgeHintText }}
         <span class="wedge-cancel" @click="wedgePoints = []; hlPoints = []">Zrušit</span>
       </div>
@@ -4517,6 +4516,10 @@ const hlPreviewD = computed(() => {
       cx: (a.cx != null ? a.cx : a.x) + 120, cy: a.cy != null ? a.cy : a.y,
     };
     corners = hlRectCorners([a, b], hlRectHeight.value);
+  } else if (hlMode.value === 'drag') {
+    // Tažení: náhled je přesně ten obdélník, který prst právě vybírá.
+    if (pts.length < 2) return '';
+    corners = hlDragCorners(pts[0], pts[1]);
   } else {
     if (pts.length < 2) return '';
     const fake = pts.length >= 3
@@ -4666,7 +4669,8 @@ const editingTypeLabel = computed(() => {
   return t ? 'Text' : '';
 });
 const wedgePoints = ref([]); // body zobáčku (crescendo/decrescendo), až 3 × {x,y}
-const hlPoints = ref([]);    // body zvýrazňovače (3 × {x,y}: levý spodní, levý horní, vpravo) — ve „vzpřímené" soustavě
+const hlPoints = ref([]);    // body zvýrazňovače ({x,y} vrstva + {cx,cy} obrazovka)
+let _hlDrag = null;          // rozpracované tažení obdélníku zvýrazňovače
 // --- Způsob zvýrazňovače ---------------------------------------------------
 // 'three' = původní tři body (levý spodní, levý horní, pravý) — celé osnovy.
 // 'rect'  = dva body (levý a pravý okraj) + číselná Výška — na text.
@@ -4674,12 +4678,16 @@ const hlPoints = ref([]);    // body zvýrazňovače (3 × {x,y}: levý spodní,
 // Volba se pamatuje mezi otevřeními panelu; přepnutí způsobu zahodí
 // nasbírané body, aby zbytek starého obdélníku nepletl nový.
 const HL_MODE_LIST = [
-  { key: 'three', label: '3 body', title: 'Tři body: levý spodní, levý horní, pravý — obdélník na celé osnovy' },
+  { key: 'drag',  label: 'Tažením', title: 'Táhni obdélník po notách — zvýraznění bude přesně ta plocha' },
   { key: 'rect',  label: 'Obdélník', title: 'Dva body (levý a pravý okraj) a nastavená výška — na text' },
   { key: 'free',  label: 'Volně', title: 'Kreslení volnou rukou jako tužkou' },
 ];
-const hlMode = ref(localStorage.getItem('noty.hlMode') || 'three');
-if (!HL_MODE_LIST.some(m => m.key === hlMode.value)) hlMode.value = 'three';
+// Starý tříbodový režim ('three') nahradilo TAŽENÍ obdélníku (Jan, Dec 2026:
+// „Pokud to jde, tak to aplikujeme i místo Tří bodů u zvýrazňovače“).
+// Uloženou volbu migrujeme, ať uživateli po aktualizaci nezůstane mrtvý režim.
+const hlMode = ref(localStorage.getItem('noty.hlMode') || 'drag');
+if (hlMode.value === 'three') hlMode.value = 'drag';
+if (!HL_MODE_LIST.some(m => m.key === hlMode.value)) hlMode.value = 'drag';
 const hlRectHeight = ref(Number(localStorage.getItem('noty.hlRectHeight')) || 30);
 // Výšky nabízené v koláči (volba se dá pořád zadat i číslem v panelu).
 const HL_PIE_HEIGHTS = [10, 16, 22, 30, 40, 55, 75];
@@ -4730,9 +4738,7 @@ const wedgeHintText = computed(() => {
         ? '1. Levý okraj (klepni)'
         : '2. Pravý okraj (klepni) — výška ' + Math.round(hlRectHeight.value) + ' px';
     }
-    return hlPoints.value.length === 0 ? '1. Levý spodní (klepni)' :
-           hlPoints.value.length === 1 ? '2. Levý horní (klepni)' :
-           '3. Pravý (klepni)';
+    return 'Táhni obdélník po notách — zvýrazní se přesně ta plocha';
   }
   return '';
 });
@@ -5297,23 +5303,33 @@ function setJumpMarkSize(s) { jumpMarkW.value = s.w; jumpMarkH.value = s.h; }
 const jumpSel = ref(null);
 const jumpFlash = ref(null);       // rozsvícení značky po skoku (plná geometrie)
 let jumpFlashTimer = null;
-// Umístění tlačítka přímo na noty. Sběr tří bodů jako u zvýrazňovače:
-//   1) levý horní   2) levý spodní (spolu s 1. dávají horní a spodní stěnu)
-//   3) pravý (určuje pravou stěnu)
-// Uloží se jako obdélník, do kterého se vloží text tlačítka.
-const jumpPlace = ref(null);       // {x, y, w, h} hotové umístění na stránce
-const jumpPlaceMode = ref(false);  // probíhá sběr bodů
-const jumpPlacePoints = ref([]);   // nasbírané body (max 3)
-const jumpPlaceHint = computed(() => {
-  const n = jumpPlacePoints.value.length;
-  if (n === 0) return '1. Levý horní roh tlačítka (klepni na noty)';
-  if (n === 1) return '2. Levý spodní roh (určí výšku tlačítka)';
-  return '3. Pravý roh (určí šířku tlačítka)';
-});
+// Umístění tlačítka přímo na noty = KLASICKÝ RECTANGLE SELECT (Jan, Dec 2026):
+// „nešlo by vytváření rozměrů startovního tlačítka předělat že tří bodů na
+// klasické Rectangle select? Že bych pomocí toho vybral oblast a tam by se
+// vytvořilo tlačítko přesně v těch rozměrech.“ Táhne se z rohu do rohu a
+// obdélník = obdélník tlačítka (1:1, žádné přepočítávání).
+// Minimální rozměry zůstávají, aby prstem rozmázlé ťuknutí neudělalo
+// nepoužitelně tenké tlačítko.
+const JUMP_MIN_W = 60, JUMP_MIN_H = 28;
+const jumpPlace = ref(null);       // {x, y, w, h, page} hotové umístění na stránce
+const jumpPlaceMode = ref(false);  // probíhá tažení obdélníku
+const jumpPlacePoints = ref([]);   // [start, aktuální] při tažení (kvůli úklidu v jiných režimech)
+const jumpDragRect = ref(null);    // náhled taženého obdélníku ve souřadnicích vrstvy
+let _jumpDrag = null;              // { from: {x,y}, pointerId }
+const jumpPlaceHint = computed(() =>
+  'Táhni po notách obdélník — tlačítko bude přesně tak velké');
+function jumpRectBox(a, b) {
+  return {
+    x: Math.min(a.x, b.x), y: Math.min(a.y, b.y),
+    w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y),
+  };
+}
 function startJumpPlace() {
-  if (jumpPlaceMode.value) { jumpPlaceMode.value = false; jumpPlacePoints.value = []; return; }
+  if (jumpPlaceMode.value) { jumpPlaceMode.value = false; jumpPlacePoints.value = []; jumpDragRect.value = null; _jumpDrag = null; return; }
   jumpPlaceMode.value = true;
   jumpPlacePoints.value = [];
+  jumpDragRect.value = null;
+  _jumpDrag = null;
   jumpPlace.value = null;
   jumpSel.value = null;   // umisťování a označený prvek se nesmí míchat
   // POZOR: annotMode se tu ZÁMĚRNĚ NEMĚNÍ. Dřív se vypínal, jenže tím se spustil
@@ -5321,16 +5337,25 @@ function startJumpPlace() {
   // anotace, nemohl umístit vůbec nic. Anotační panel se při umisťování jen schová
   // (v-if="annotMode && !jumpPlaceMode"), vrstva se aktivuje přes jumpPlaceMode.
 }
-// Ze tří bodů spočítá obdélník: levé body = svislé stěny, krajní = vodorovné.
-function commitJumpPlace() {
-  const [a, b, c] = jumpPlacePoints.value;
-  const left = Math.min(a.x, b.x), top = Math.min(a.y, b.y);
-  const right = Math.max(c.x, a.x, b.x), bottom = Math.max(a.y, b.y);
-  const w = Math.max(60, right - left), h = Math.max(28, bottom - top);
-  // page = stránka, na kterou uživatel klepal; tlačítko se má zobrazovat TADY
-  jumpPlace.value = { x: left, y: top, w, h, page: currentPage.value };
+// Potvrzení taženého obdélníku. `r` jsou souřadnice vrstvy (jako anotace).
+function commitJumpPlaceRect(r, page) {
+  const w = Math.max(JUMP_MIN_W, Math.round(r.w));
+  const h = Math.max(JUMP_MIN_H, Math.round(r.h));
+  jumpPlace.value = { x: Math.round(r.x), y: Math.round(r.y), w, h, page };
   jumpPlaceMode.value = false;
   jumpPlacePoints.value = [];
+  jumpDragRect.value = null;
+  _jumpDrag = null;
+}
+// Zpětná kompatibilita: staré volání (3 body) už nikdo neposílá — obdélník se
+// bere z tažení. Nechává se jen jako pojistka pro `window.__barDev` a staré sondy.
+function commitJumpPlace() {
+  const pts = jumpPlacePoints.value;
+  const [a, b, c] = pts;
+  if (!a || !b) return;
+  const left = Math.min(a.x, b.x), top = Math.min(a.y, b.y);
+  const right = Math.max((c || b).x, a.x, b.x), bottom = Math.max(a.y, b.y);
+  commitJumpPlaceRect({ x: left, y: top, w: right - left, h: bottom - top }, currentPage.value);
 }
 
 // --- Cíl skoku (kam přesně na cílové stránce začít hrát) -------------------
@@ -5588,6 +5613,7 @@ onMounted(async () => {
   if (import.meta.env.DEV) {
     window.__barDev = { renderPageRegion, getPageWidthHeight, detectBarlines, detectPageSystems, song, currentPage, layerScale, annotations, barFillPreview, commitBarFill, fillPageAt, fillSystemAt, barStep, barNext, barLast, barLift, barNumsHidden, barGoValue, pageItems, toast, goToTypedBar, barIndex, barSelArmed, barInsertArmed, barnumMode, annotMode, toggleBarnum, editingId, barFillPageBusy, runBarFillPage, marks, mkPickMode, mkPanelOpen, mkVisible, toggleMarkVisible, openMarks, startMarkPick, mkLabel, mkInsertAt, saveMark, goToTypedMark, mkJumpValue, findMarkTarget, barJumpMark, gotoPage, jumps, jumpMode, jumpStart, jumpEnd, jumpLabel, jumpColor, jumpSize, jumpPlace, jumpPlaceMode, jumpPlacePoints, jumpToMark, jumpTargetMode, jumpEditId, jumpFlash, toggleJumpMode, saveJump, goJump, editJump, startJumpTarget, commitJumpTarget, startJumpPlace, commitJumpPlace, shownTargetMarks, jumpBoxStyle, jumpStripStyle, JUMP_COLORS, jumpMarkStyle,
     stripMode, setStripMode, stripHasSwitch, mkActiveId, stripActiveId, goMark,
+    setTool, hlMode, hlPoints, hlRectHeight, jumpDragRect,
     mkStripGroups, mkStripOpenKey, goStripGroup, mkStripManual, mkStripPickKey, mkStripCurrentKey,
     jumpMarkW, jumpMarkH, jumpMarkShape, jumpMarkBorder, jumpMarkFill, jumpMarkColor,
     JUMP_MARK_SIZES, JUMP_MARK_SHAPES, setJumpMarkSize, selectJumpPart, jumpSel,
@@ -8328,6 +8354,20 @@ function hlCorners(pts) {
   ];
   return screenQuadToLayer(screen, pts);
 }
+// Obdélník z TAŽENÍ (dva protilehlé rohy, obrazové souřadnice) → čtyřúhelník
+// ve souřadnicích vrstvy. Zarovnaný s displejem (jako u režimu Obdélník), takže
+// i na otočené stránce zůstane zvýraznění vodorovně se čtečkou.
+function hlDragCorners(a, b) {
+  if (!a || !b) return null;
+  const ax = a.cx != null ? a.cx : a.x, ay = a.cy != null ? a.cy : a.y;
+  const bx = b.cx != null ? b.cx : b.x, by = b.cy != null ? b.cy : b.y;
+  if (!(Math.abs(bx - ax) > 2 && Math.abs(by - ay) > 2)) return null;
+  const x1 = Math.min(ax, bx), x2 = Math.max(ax, bx);
+  const y1 = Math.min(ay, by), y2 = Math.max(ay, by);
+  return screenQuadToLayer([
+    { x: x1, y: y1 }, { x: x2, y: y1 }, { x: x2, y: y2 }, { x: x1, y: y2 },
+  ], [a, b]);
+}
 // Obdélník ze DVOU bodů a nastavené VÝŠKY (v px obrazovky, proto se staví
 // v obrazové soustavě stejně jako tříbodový režim). Body neurčují jen levý a
 // pravý okraj — určují i VERTIKÁLNÍ STŘED pásu, takže pás může jít lehce
@@ -8494,12 +8534,17 @@ function onLayerDown(e) {
     commitJumpTarget(toLayerCoords(e));
     return;
   }
-  // Umisťování tlačítka skoku: tři klepnutí určují obdélník tlačítka.
-  // Musí být PŘED kontrolou annotMode — jinak by klepnutí spadlo do kreslení.
+  // Umisťování tlačítka skoku: TAŽENÍ obdélníku (rectangle select) — tlačítko
+  // bude přesně tak velké, jak velký obdélník uživatel táhne.
+  // Musí být PŘED kontrolou annotMode — jinak by tažení spadlo do kreslení.
   if (jumpPlaceMode.value) {
     const p2 = toLayerCoords(e);
-    jumpPlacePoints.value.push({ x: p2.x, y: p2.y });
-    if (jumpPlacePoints.value.length === 3) commitJumpPlace();
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) { /* starší prohlížeč */ }
+    _activePointerId = e.pointerId;
+    _jumpDrag = { from: p2, pointerId: e.pointerId };
+    jumpPlacePoints.value = [{ x: p2.x, y: p2.y }];
+    jumpDragRect.value = { x: p2.x, y: p2.y, w: 0, h: 0 };
+    _prev = p2;
     return;
   }
   // Prvek skoku označený z okna Skoky (Tlačítko / Značka cíle): tažení = posun,
@@ -8727,6 +8772,16 @@ function onLayerDown(e) {
   // Uživatel klepá body vodorovně se čtečkou, proto se obdélník staví tam
   // a do vrstvy se uloží jako čtyřúhelník (aby zůstal přilepený k notám).
   if (tool.value === 'highlighter' && hlMode.value !== 'free') {
+    // TAŽENÍ OBDÉLNÍKU (režim 'drag'): prst táhne z rohu do rohu a zvýraznění
+    // bude přesně ta plocha. Nahradilo původní sběr tří bodů klepnutím.
+    if (hlMode.value === 'drag') {
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) { /* starší prohlížeč */ }
+      _activePointerId = e.pointerId;
+      _hlDrag = { from: { x: p.x, y: p.y, cx: e.clientX, cy: e.clientY }, pointerId: e.pointerId };
+      hlPoints.value = [{ x: p.x, y: p.y, cx: e.clientX, cy: e.clientY }];
+      _prev = p;
+      return;
+    }
     _activePointerId = null;   // guard by jinak zablokoval 2. a 3. klik
     hlPoints.value.push({ x: p.x, y: p.y, cx: e.clientX, cy: e.clientY });
     const need = hlMode.value === 'rect' ? 2 : 3;
@@ -8984,6 +9039,8 @@ function resetGestureState() {
   _hlEdit = null;
   _dragJump = null; _dragJumpFrom = null; _dragJumpSnap = null;
   _dragJumpPart = null;
+  _jumpDrag = null; jumpDragRect.value = null;
+  _hlDrag = null;
   _prev = null;
   activeItem.value = null;
   _lastLayerAt = 0;
@@ -9019,6 +9076,21 @@ function isFreehand() {
 }
 function onLayerMove(e) {
   _lastLayerAt = Date.now();   // viz _staleGuard — živý tah se pozná podle pohybu
+  // Tažení obdélníku pro tlačítko skoku (rectangle select)
+  if (_jumpDrag && _jumpDrag.pointerId === e.pointerId) {
+    const p2 = toLayerCoords(e);
+    jumpPlacePoints.value = [_jumpDrag.from, p2];
+    jumpDragRect.value = jumpRectBox(_jumpDrag.from, p2);
+    _prev = p2;
+    return;
+  }
+  // Tažení obdélníku zvýrazňovače: náhled roste pod prstem
+  if (_hlDrag && _hlDrag.pointerId === e.pointerId) {
+    const p2 = toLayerCoords(e);
+    hlPoints.value = [_hlDrag.from, { x: p2.x, y: p2.y, cx: e.clientX, cy: e.clientY }];
+    _prev = p2;
+    return;
+  }
   // Prvek skoku označený z okna Skoky — posun tlačítka i značky cíle
   if (_dragJumpPart) {
     if (_activePointerId !== null && e.pointerId !== _activePointerId) return;
@@ -9188,10 +9260,55 @@ function onLayerUp(e) {
   // `pointerleave` NESMÍ ukončit rozpracované tažení v režimu Ruka — jinak se
   // přesun/změna rozměru utrhne ve chvíli, kdy prst přejede přes plovoucí panel.
   // (Pointer capture v onLayerDown dělá totéž; tohle je pojistka.)
-  if (e && e.type === 'pointerleave' && (_hlEdit || _dragAnnot || _dragJump || _dragJumpPart)) return;
+  if (e && e.type === 'pointerleave' && (_hlEdit || _dragAnnot || _dragJump || _dragJumpPart || _jumpDrag || _hlDrag)) return;
   // Pero ukončilo tah → drž krátký ochranný interval, po který dotyk
   // (opřená ruka se zpožděným touchendem) nesmí otočit stránku.
   if (e && e.pointerType === 'pen') markPen();
+  // Rectangle select pro tlačítko skoku: obdélník = rozměry tlačítka.
+  // Ťuknutí bez tahu (prst se nepohnul) položí tlačítko ve výchozí velikosti
+  // pod prst — aby se dalo umístit i bez tažení.
+  if (_jumpDrag) {
+    const d = _jumpDrag;
+    const p2 = e ? toLayerCoords(e) : d.from;
+    if (_activePointerId !== null && e && _activePointerId === e.pointerId) { _activePointerId = null; _prev = null; }
+    _jumpDrag = null;
+    const r = jumpRectBox(d.from, p2);
+    const dragged = r.w >= 20 && r.h >= 14;
+    commitJumpPlaceRect(
+      dragged ? r : { x: d.from.x, y: d.from.y, w: JUMP_MIN_W * 2, h: JUMP_MIN_H + 8 },
+      currentPage.value);
+    if (!dragged) showToast('Tlačítko umístěno ve výchozí velikosti — tažením určíš přesné rozměry', 3500);
+    return;
+  }
+  // Zvýrazňovač tažením: obdélník = přesně to, co uživatel táhl.
+  if (_hlDrag) {
+    const d = _hlDrag;
+    _hlDrag = null;
+    const p2 = e ? toLayerCoords(e) : d.from;
+    if (_activePointerId !== null && e && _activePointerId === e.pointerId) { _activePointerId = null; _prev = null; }
+    const b = { x: p2.x, y: p2.y, cx: e ? e.clientX : d.from.cx, cy: e ? e.clientY : d.from.cy };
+    const corners = hlDragCorners(d.from, b);
+    hlPoints.value = [];
+    if (!corners) {
+      showToast('Táhni obdélník o kousek větší — teď je příliš malý', 3000);
+      return;
+    }
+    const xs = corners.map(c => c.x), ys = corners.map(c => c.y);
+    const it = {
+      id: crypto.randomUUID(), page: currentPage.value,
+      tool: 'highlighter', color: annotColor.value,
+      opacity: 1,
+      width: Math.max(1, Math.round(annotSize.value)),
+      poly: corners,
+      x1: Math.min(...xs), y1: Math.min(...ys),
+      x2: Math.max(...xs), y2: Math.max(...ys),
+    };
+    // POZOR na pořadí: historie PŘED vložením (jinak „zpět" nemá co vrátit).
+    pushHistory();
+    annotations.value.items.push(it);
+    saveAnnotations();
+    return;
+  }
   // Tažení prvku skoku označeného z okna Skoky → uložit novou pozici
   if (_dragJumpPart) {
     dbSaveJumps({ songId: song.id, items: jumps.value });
