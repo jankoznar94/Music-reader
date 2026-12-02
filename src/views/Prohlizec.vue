@@ -2604,11 +2604,15 @@ function bumpBarLift(dir) {
 function barNextKey(id) { return 'noty.barNext.' + (id || 'x'); }
 function loadBarNextForSong() {
   let n = 1;
+  let last = 0;
   try {
     const v = Number(localStorage.getItem(barNextKey(song.id)));
     if (v > 0) n = Math.round(v);
+    const l = Number(localStorage.getItem(barLastKey(song.id)));
+    if (l > 0) last = Math.round(l);
   } catch (e) { /* soukromý režim */ }
   barNext.value = n;
+  barLast.value = last;
 }
 function saveBarNext() {
   try { localStorage.setItem(barNextKey(song.id), String(barNext.value)); } catch (e) { /* viz výše */ }
@@ -2619,18 +2623,49 @@ function bumpBarNext(dir) {
   barNext.value = Math.max(1, barNext.value + dir * barStep.value);
   saveBarNext();
 }
-function bumpBarStep(dir) {
-  barStep.value = clampBarStep(barStep.value + dir);
+// POSLEDNÍ VLOŽENÉ ČÍSLO (Jan, Dec 2026): „Když mám krok 2 a je tam takt 45
+// (ten co má následovat) a krok změním na 3, tak okamžitě dojde ke změně taktu
+// na 46.“ Aby to šlo, musí appka vědět, od kterého čísla se „Další“ odvíjí.
+// Drží se per skladba; 0 = od otevření skladby se ještě nečíslovalo (pak se
+// „Další“ při změně kroku NEPŘEPOČÍTÁVÁ — ručně zadaný začátek, např. 37,
+// musí zůstat 37).
+const barLast = ref(0);
+function barLastKey(id) { return 'noty.barLast.' + (id || 'x'); }
+function saveBarLast() {
+  try { localStorage.setItem(barLastKey(song.id), String(barLast.value)); } catch (e) { /* soukromý režim */ }
+}
+// Jediná cesta, kterou se krok mění — jinak by se na přepočet zapomnělo
+// v jednom ze dvou volání (tlačítka „+“/„−“ a ruční přepis pole).
+function applyBarStep(v) {
+  const next = clampBarStep(v);
+  const old = barStep.value;
+  if (next === old) return;
+  barStep.value = next;
+  // Přepočet „Dalšího“: poslední vložené číslo + NOVÝ krok. Podmínka
+  // `barNext === barLast + old` pozná, že „Další“ je skutečně dopočítané
+  // z posledního vložení a ne ručně přepsané / posunuté tlačítkem.
+  const last = barLast.value;
+  if (last > 0 && barNext.value === last + old) {
+    barNext.value = Math.max(1, last + next);
+    saveBarNext();
+  }
   saveBarStyle();
+}
+function bumpBarStep(dir) {
+  applyBarStep(barStep.value + dir);
 }
 function setBarStep(v) {
-  barStep.value = clampBarStep(v);
-  saveBarStyle();
+  applyBarStep(v);
 }
 // „Další číslo“ jde i přepsat ručně (skladba začíná na stránce taktem 37).
+// Ruční přepis = nový začátek, takže se zahodí stopa posledního vloženého
+// čísla: změna kroku pak „Další“ nepřepočítává (jinak by se 37 pootočilo).
+// Přepis STEJNÉ hodnoty (synchronizace polí z DOM před vložením) stopu nemaže.
 function setBarNext(v) {
   const n = Math.round(Number(v) || 0);
-  barNext.value = Math.max(1, n || 1);
+  const val = Math.max(1, n || 1);
+  if (val !== barNext.value) { barLast.value = 0; saveBarLast(); }
+  barNext.value = val;
   saveBarNext();
 }
 // ⚠️ POLE SE APLIKUJÍ AŽ NA `change` (= blur) A TEN U ŤUKNUTÍ NA PLÁTNO DORAZÍ
@@ -2721,6 +2756,10 @@ function undoBarNum() {
     const nums = removed.map(x => parseInt(String(x.text || ''), 10)).filter(n => Number.isFinite(n) && n > 0);
     if (nums.length) {
       barNext.value = Math.min(...nums);
+      // Po vrácení není jasné, co bylo „poslední vložené“ — stopa se zahodí,
+      // aby změna kroku „Další“ nepřepočítala z nesmyslného základu.
+      barLast.value = 0;
+      saveBarLast();
       saveBarNext();
     }
   }
@@ -3603,6 +3642,8 @@ function commitBarFill() {
   nextTick(() => measureTexts());
   // „Další“ = první číslo, které ještě není použité.
   const last = pv.start + pv.items.length - 1;
+  barLast.value = last;
+  saveBarLast();
   barNext.value = Math.min(9999, last + 1);
   saveBarNext();
   showToast('Vloženo ' + pv.items.length + ' čísel (' + pv.start + '–' + last
@@ -3696,6 +3737,9 @@ function barDragBox(a, b) {
 // Vloží číslo taktu na dané místo (účaří = y, začátek textu = x) a posune počítadlo.
 function placeBarNumber(x, y) {
   pushHistory();
+  // Stopa pro přepočet „Dalšího“ při změně kroku (viz applyBarStep).
+  barLast.value = barNext.value;
+  saveBarLast();
   annotations.value.items.push({
     id: crypto.randomUUID(), page: currentPage.value,
     tool: 'text', barNum: true,
@@ -5514,7 +5558,7 @@ onMounted(async () => {
   // DIAG (jen dev): zvenčí se dostat k renderu stránky a detekci čar, aby šla
   // změřit skutečná geometrie skenu bez hádání. V produkci se nepřidává.
   if (import.meta.env.DEV) {
-    window.__barDev = { renderPageRegion, getPageWidthHeight, detectBarlines, detectPageSystems, song, currentPage, layerScale, annotations, barFillPreview, commitBarFill, fillPageAt, fillSystemAt, barStep, barLift, barNumsHidden, barGoValue, pageItems, toast, goToTypedBar, barIndex, barSelArmed, barInsertArmed, barnumMode, annotMode, toggleBarnum, editingId, barFillPageBusy, runBarFillPage, marks, mkPanelOpen, mkVisible, toggleMarkVisible, openMarks, startMarkPick, mkLabel, mkInsertAt, saveMark, goToTypedMark, mkJumpValue, findMarkTarget, barJumpMark, gotoPage, jumps, jumpMode, jumpStart, jumpEnd, jumpLabel, jumpColor, jumpSize, jumpPlace, jumpPlaceMode, jumpPlacePoints, jumpToMark, jumpTargetMode, jumpEditId, jumpFlash, toggleJumpMode, saveJump, goJump, editJump, startJumpTarget, commitJumpTarget, startJumpPlace, commitJumpPlace, shownTargetMarks, jumpBoxStyle, jumpStripStyle, JUMP_COLORS, jumpMarkStyle,
+    window.__barDev = { renderPageRegion, getPageWidthHeight, detectBarlines, detectPageSystems, song, currentPage, layerScale, annotations, barFillPreview, commitBarFill, fillPageAt, fillSystemAt, barStep, barNext, barLast, barLift, barNumsHidden, barGoValue, pageItems, toast, goToTypedBar, barIndex, barSelArmed, barInsertArmed, barnumMode, annotMode, toggleBarnum, editingId, barFillPageBusy, runBarFillPage, marks, mkPickMode, mkPanelOpen, mkVisible, toggleMarkVisible, openMarks, startMarkPick, mkLabel, mkInsertAt, saveMark, goToTypedMark, mkJumpValue, findMarkTarget, barJumpMark, gotoPage, jumps, jumpMode, jumpStart, jumpEnd, jumpLabel, jumpColor, jumpSize, jumpPlace, jumpPlaceMode, jumpPlacePoints, jumpToMark, jumpTargetMode, jumpEditId, jumpFlash, toggleJumpMode, saveJump, goJump, editJump, startJumpTarget, commitJumpTarget, startJumpPlace, commitJumpPlace, shownTargetMarks, jumpBoxStyle, jumpStripStyle, JUMP_COLORS, jumpMarkStyle,
     stripMode, setStripMode, stripHasSwitch, mkActiveId, stripActiveId, goMark,
     mkStripGroups, mkStripOpenKey, goStripGroup, mkStripManual, mkStripPickKey, mkStripCurrentKey,
     jumpMarkW, jumpMarkH, jumpMarkShape, jumpMarkBorder, jumpMarkFill, jumpMarkColor,
@@ -6577,6 +6621,9 @@ async function nextSong() {
 let _touchStart = null;
 let _pinch = null;      // stav DVOUPRSTÉHO gesta (zoom + posun): { lastD, lastM }
 let _rot3 = null;       // stav TŘÍPRSTÉHO gesta (rotace): { angle0, rot0 }
+let _rotGesture = null; // { rot0 } — přežije dílčí touchend, aby se po puštění
+                        // posledního prstu poznalo, že šlo o rotaci (a otevřelo
+                        // se okno preferencí zobrazení; viz onTouchEnd)
 // GESTA PODLE POČTU PRSTŮ (Jan, Sep 2026) — nahrazuje poměrové rozhodování:
 //   2 prsty = zoom + posun   (dělá se pořád, žádné rozhodování podle pohybu)
 //   3 prsty = rotace         (jen rotace; měřítko ani posun se nehýbou — rigidní)
@@ -6726,6 +6773,9 @@ function onTouchMove(e) {
     // jí nehýbou, takže papír zůstane přesně tam, kde si ho uživatel nastavil
     // (Jan: „obraz po rotaci zůstane přesně tak, jak je“).
     rot.value = normDeg(_rot3.rot0 + angleDelta(_angle3(fs), _rot3.angle0));
+    // Zapamatuj začátek rotační fáze pro konec gesta (touchend chodí
+    // po jednotlivých prstech a `_rot3` se při něm zahazuje).
+    if (!_rotGesture) _rotGesture = { rot0: _rot3.rot0 };
     return;
   }
   if (n === 2) {
@@ -6872,6 +6922,11 @@ function onTouchEnd(e) {
   }
   const g = _pinch;
   const r3 = _rot3;
+  // Rotace se pozná i tehdy, když prohlížeč posílá touchend PO JEDNOTLIVÝCH
+  // PRSTECH (naměřeno v Chrome: 3 prsty → touchend s left=2, pak left=1):
+  // při prvním touchendu se `_rot3` zahodí a původní kód tak o rotaci na konci
+  // nevěděl. `_rotGesture` proto drží začátek otočení až do posledního prstu.
+  const rotG = _rotGesture;
   if (left > 0) {
     if (left >= 3) { _pinch = null; }
     else if (left === 2) { _rot3 = null; _pinch = null; }   // re-anchoring až v touchmove
@@ -6880,9 +6935,21 @@ function onTouchEnd(e) {
   }
   _pinch = null;
   _rot3 = null;
+  _rotGesture = null;
   // Tříprstové gesto = rotace: po puštění jen dorovnat cache (během tahu se
   // nevykresluje nic — rotuje se pouze CSS). Zoom ani posun se nedotýkají.
-  if (r3) { refreshAfterRotation(true); return; }
+  // Když se stránka opravdu pootočila, otevře se hned okno PREFERENCÍ ZOBRAZENÍ
+  // (ukládání pozice/otočení stránky) — Jan, Dec 2026: „Když rotuji stránku
+  // pomocí gesta tří prstů, tak by se mělo automaticky zobrazit okno pro
+  // ukládání preferencí pozice. Takhle musím rotovat, ručně otevřít okno pro
+  // preference a uložit to.“
+  if (r3 || rotG) {
+    refreshAfterRotation(true);
+    const rot0 = r3 ? r3.rot0 : rotG.rot0;
+    const turned = Math.abs(angleDelta(rot.value, rot0)) >= 0.5;
+    if (turned) openPrefsAfterRotation();
+    return;
+  }
   // Dvouprstové gesto: po zoomu/posunu není co dorovnávat, ale cache se dorovná
   // stejnou cestou (drží rozměry canvasu v souladu s oknem).
   if (g) { refreshAfterRotation(true); return; }
@@ -6984,6 +7051,20 @@ function closeGesturePanels() {
   prefsPanelOpen.value = false;
   sharePanelOpen.value = false;
 }
+// Po rotačním gestu se panel ROTACE vymění za panel PREFERENCÍ ZOBRAZENÍ
+// (Jan, Dec 2026) — v něm jsou ikony „uložit zobrazení stránky / skladby“,
+// takže uživatel hned po otočení uloží pozici a nemusí nic otevírat ručně.
+// `_rotEndedAt` tlumí kompatibilitní `click`, který prohlížeč po dotyku může
+// vyhodit: ten by jinak panely hned zase zavřel (nebo v okraji otočil stránku).
+let _rotEndedAt = 0;
+function openPrefsAfterRotation() {
+  _rotEndedAt = Date.now();
+  rotPanelOpen.value = false;
+  prefsPanelOpen.value = true;
+  pagesPanelOpen.value = false;
+  pagesListOpen.value = false;
+  disarmReset();
+}
 
 // Tap: okraje → listování (jen mimo anotaci, tlačítka, lištu a formuláře).
 // Pero klepnutím NElístuje — listuje se jen prstem (Jan: „anotace se dělají perem,
@@ -6996,6 +7077,15 @@ function onTap(e) {
   if (e.pointerType === 'pen') return;   // pero nikdy nelistuje
   if (blockedNav()) return;              // právě kreslilo pero → spíš dlaň než prst
   if (Date.now() < _palmUntil) return;   // opřená dlaň — její dotyk právě skončil
+  // Ťuknutí, kterým se právě vybíralo místo ZNAČKY, nesmí listovat (Jan,
+  // Dec 2026: „Když vložím značku tam, kde je oblast pro otáčení stránek,
+  // značka se vloží, ale stránka se bohužel otočí taky.“). Prohlížeč po dotyku
+  // vyhodí kompatibilitní `click`, který dorazí AŽ po tom, co pickMarkAt()
+  // shodí mkPickMode — bez téhle pojistky projde do okrajového listování.
+  if (Date.now() - _mkPickedAt < 600) return;
+  // Stejná pojistka po rotačním gestu: click by hned zase zavřel panely,
+  // které se po otočení otevřely (okno preferencí zobrazení).
+  if (Date.now() - _rotEndedAt < 600) return;
   // Plovoucí tlačítka, panely a vstupy necháme bez stránkování (input ve správci záložek
   // by jinak spadl do okrajové zóny a skočil na předchozí stránku).
   if (e.target.closest('button')) return;

@@ -53,7 +53,10 @@ import urllib.request
 import websockets
 
 CDP_HTTP = "http://127.0.0.1:9223"
-APP_URL = "http://localhost:5173/"
+# Cílová appka jde přepsat prostředím — na jednom stroji běží víc dev serverů
+# (CFSB na 5173), takže natvrdo zapsaná adresa poslala sondu do cizí aplikace
+# a upload PDF pak spadl na „Could not find node with given id“.
+APP_URL = os.environ.get("NOTY_APP") or "http://localhost:5173/"
 FIXTURE = "/tmp/noty-fixture.pdf"
 
 
