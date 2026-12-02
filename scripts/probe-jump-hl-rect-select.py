@@ -46,12 +46,14 @@ STATE = r"""
 
 
 async def drag(h, x0, y0, x1, y1, steps=10):
-    """Tažení perem po anotační vrstvě (pointerType=pen, žádné touch zásahy)."""
-    await h.pen_down(x0, y0)
+    """Tažení PRSTEM (touch) — na tabletu je to hlavní cesta a dřív ho blokoval
+    režim „Jen pero“; pero se v této sondě záměrně nepoužívá."""
+    await h.touch("touchStart", [(x0, y0, 12)])
+    await asyncio.sleep(0.05)
     for i in range(1, steps + 1):
-        await h.pen_move(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps)
+        await h.touch("touchMove", [(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps, 12)])
         await asyncio.sleep(0.02)
-    await h.pen_up(x1, y1)
+    await h.touch("touchEnd", [])
     await asyncio.sleep(0.8)
 
 

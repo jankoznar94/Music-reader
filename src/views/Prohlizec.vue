@@ -7045,7 +7045,11 @@ function onTouchEnd(e) {
   // na okraj. Tenhle kus je tu historicky; nesmí ale dělat nic jiného než
   // přesun o stránku, aby se po dotyku na okraj nechovalo nic neočekávaně.
   // V ANOTACI se nelistuje vůbec — kraj patří psaní (listuje se tlačítky).
-  if (!wasAnnot && st.edge && Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 50) {
+  // A NESMÍ listovat ani při tažení obdélníku (tlačítko skoku / zvýrazňovač):
+  // tah začínající u okraje by jinak místo obdélníku otočil stránku.
+  const rectSelecting = jumpPlaceMode.value || jumpTargetMode.value || mkPickMode.value
+    || _jumpDrag || _hlDrag;
+  if (!wasAnnot && !rectSelecting && st.edge && Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 50) {
     if (dx < 0) nextPage(); // swipe vlevo → další stránka/nota
     else prevPage();        // swipe vpravo → předchozí stránka/nota
   }
@@ -8541,6 +8545,12 @@ function onLayerDown(e) {
     const p2 = toLayerCoords(e);
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) { /* starší prohlížeč */ }
     _activePointerId = e.pointerId;
+    _lastDownDbg = 'jumpPlace drag ' + e.pointerType;
+    // `_lastLayerAt` = „tah právě žije“. Bez toho ho `_staleGuard`, který volá
+    // `blockedNav()` z touchstartu na .viewer (touchstart dorazí AŽ po
+    // pointerdown), vyhodnotí jako mrtvý a celé tažení hned zruší — přesně
+    // proto prstem „při tažení nic nedělo“.
+    _lastLayerAt = Date.now();
     _jumpDrag = { from: p2, pointerId: e.pointerId };
     jumpPlacePoints.value = [{ x: p2.x, y: p2.y }];
     jumpDragRect.value = { x: p2.x, y: p2.y, w: 0, h: 0 };
@@ -8624,7 +8634,14 @@ function onLayerDown(e) {
     // U čísel taktů se nic nekreslí — prst smí ťuknout i chvíli po peru
     // (jinak by „píšu perem, pak ťuknu prstem na roh systému“ tiše nic nedělalo).
     const barBoxByFinger = (tool.value === 'barnumber' || tool.value === 'barpick') && !palm;
-    if (!grabInEdit && !barBoxByFinger) { _logEv('  down: penOnly blok'); return; }
+    // TŘETÍ VÝJIMKA — obdélníky TAŽENÉM (startovní tlačítko skoku, zvýrazňovač
+    // v režimu „Tažením“): nic se nekonceptualizuje jako psaní, jen se vybere
+    // plocha, takže to musí jít i prstem (Jan, Dec 2026: „U Skoku to nefunguje.
+    // Při tažení se nic neděje.“ — prst blokoval režim Jen pero).
+    // Dlaň zůstává zablokovaná a pero těsně po psaní taky.
+    const jumpBoxByFinger = jumpPlaceMode.value && !palm;
+    const hlBoxByFinger = tool.value === 'highlighter' && hlMode.value === 'drag' && !palm && !penWriting;
+    if (!grabInEdit && !barBoxByFinger && !jumpBoxByFinger && !hlBoxByFinger) { _logEv('  down: penOnly blok'); return; }
   }
   // V ANOTACI se přes okraje LISTUJE TLAČÍTKY, ne klepnutím — kraj tedy patří
   // psaní poznámek i pro prst (Jan: „v anotačním režimu nejsou vidět klikací
@@ -8777,6 +8794,7 @@ function onLayerDown(e) {
     if (hlMode.value === 'drag') {
       try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) { /* starší prohlížeč */ }
       _activePointerId = e.pointerId;
+      _lastLayerAt = Date.now();   // viz poznámka u tažení skoku (touchstart → _staleGuard)
       _hlDrag = { from: { x: p.x, y: p.y, cx: e.clientX, cy: e.clientY }, pointerId: e.pointerId };
       hlPoints.value = [{ x: p.x, y: p.y, cx: e.clientX, cy: e.clientY }];
       _prev = p;
@@ -9274,10 +9292,15 @@ function onLayerUp(e) {
     _jumpDrag = null;
     const r = jumpRectBox(d.from, p2);
     const dragged = r.w >= 20 && r.h >= 14;
-    commitJumpPlaceRect(
-      dragged ? r : { x: d.from.x, y: d.from.y, w: JUMP_MIN_W * 2, h: JUMP_MIN_H + 8 },
-      currentPage.value);
-    if (!dragged) showToast('Tlačítko umístěno ve výchozí velikosti — tažením určíš přesné rozměry', 3500);
+    if (!dragged) {
+      // Ťuknutí (bez tažení) tlačítko NEVKLÁDÁ — dřív vzniklo drobné tlačítko
+      // „univerzální velikosti“ na místě klepnutí, což uživatel nechtěl.
+      jumpPlacePoints.value = [];
+      jumpDragRect.value = null;
+      showToast('Táhni obdélník — ťuknutím se tlačítko nevkládá', 3000);
+      return;
+    }
+    commitJumpPlaceRect(r, currentPage.value);
     return;
   }
   // Zvýrazňovač tažením: obdélník = přesně to, co uživatel táhl.
