@@ -211,12 +211,18 @@
       <g v-for="(p, pi) in pie.pies" :key="p.key"
          :data-pie="pi" :data-cx="p.cx" :data-cy="p.cy" :data-r0="p.r0" :data-r1="p.r1"
          :data-parent="p.parent" :class="{ 'pie-minor': p.minor }">
+        <!-- Výseč nese i SVŮJ NÁZEV (`<title>`): bez něj neměly výseče žádný
+             popisek a u „Akce“ se čtyři ikony (↶ ↷ 🗑 ✕) daly snadno splést —
+             uživatel hlásil, že „všechna tlačítka říkají smazat všechny
+             anotace“ (Jan, prosinec 2026). -->
         <path v-for="(s, i) in p.sectors" :key="s.key" :d="s.d"
               class="pie-sec" :class="{ col: s.kind === 'color',
                                         hover: pie.hoverPie === pi && pie.hoverIdx === i,
                                         on: p.items[i].on, off: s.disabled }"
               :style="s.kind === 'color' ? { fill: s.color } : null"
-              @pointerdown.stop.prevent="pieTapSector(pi, i)" />
+              @pointerdown.stop.prevent="pieTapSector(pi, i)">
+          <title>{{ p.items[i].label || '' }}</title>
+        </path>
         <template v-for="(s, i) in p.sectors" :key="'ic' + s.key">
           <svg v-if="s.kind === 'glyph'" class="pie-glyph"
                :x="s.ix - s.isz / 2" :y="s.iy - s.isz / 2" :width="s.isz" :height="s.isz"
@@ -7578,11 +7584,14 @@ function gmParams(key, all = false) {
   if (key === 'mark') return [];
   if (key === 'actions') return [{
     key: 'act', label: 'Akce',
+    // SLOVA, ne ikony: ↶ a ↷ vypadají skoro stejně a 🗑/✕ se pletly taky.
+    // Mazání je navíc v podnabídce, takže musí být na první pohled jasné,
+    // které tlačítko maže jen stránku a které celou skladbu (Jan, prosinec 2026).
     items: [
-      { key: 'undo', kind: 'text', text: '↶', label: 'Zpět', disabled: !canUndo.value, action: () => undoAnnot() },
-      { key: 'redo', kind: 'text', text: '↷', label: 'Dopředu', disabled: !canRedo.value, action: () => redoAnnot() },
-      { key: 'delpage', kind: 'text', text: '🗑', label: 'Smazat anotace na stránce', action: () => clearPageAnnots() },
-      { key: 'delall', kind: 'text', text: '✕', label: 'Smazat všechny anotace', action: () => clearAnnots() },
+      { key: 'undo', kind: 'text', text: 'Zpět', label: 'Zpět — vrátit poslední akci', disabled: !canUndo.value, action: () => undoAnnot() },
+      { key: 'redo', kind: 'text', text: 'Vpřed', label: 'Vpřed — vrátit zpět provedené vrácení', disabled: !canRedo.value, action: () => redoAnnot() },
+      { key: 'delpage', kind: 'text', text: 'Smazat str.', label: 'Smazat anotace na této stránce', action: () => clearPageAnnots() },
+      { key: 'delall', kind: 'text', text: 'Smazat vše', label: 'Smazat všechny anotace v celé skladbě', action: () => clearAnnots() },
     ],
   }];
   return [];
