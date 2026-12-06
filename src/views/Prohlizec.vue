@@ -1838,13 +1838,18 @@
           <!-- GUMA MÁ VLASTNÍ ČÍSLO (poloměr v px), ne tloušťku pera: jinak se
                „Poloměr 22" z panelu rovnal poloměru 11 a s tužkou se to nedalo
                srovnat (Jan, prosinec 2026). Panel nabízí celou řadu 1–50,
-               koláč jen rozumné kroky — obojí ale znamená POLOMĚR. -->
-          <select v-if="tool === 'eraser'" class="ap-select" :value="eraserSize" @change="setEraserSize(Number($event.target.value))">
-            <option v-for="n in eraserSizes" :key="n" :value="n">{{ n }} px</option>
-          </select>
-          <select v-else class="ap-select" :value="annotSize" @change="annotSize = Number($event.target.value)">
-            <option v-for="n in penSizes" :key="n" :value="n">{{ n }} px</option>
-          </select>
+               koláč jen rozumné kroky — obojí ale znamená POLOMĚR.
+               ⚠️ VLASTNÍ ROZBALOVACÍ SEZNAM, ne <select>: nativní select na
+               tabletu nešel zavřít opětovným ťuknutím (Jan, prosinec 2026) —
+               tady druhé ťuknutí menu zavře a volba je vidět rovnou. -->
+          <button class="ap-select ap-select-btn" :class="{ open: sizeMenuOpen }"
+                  @click="sizeMenuOpen = !sizeMenuOpen" title="Vybrat velikost">
+            <span>{{ sizeValue }} px</span><span class="ap-caret">▾</span>
+          </button>
+        </div>
+        <div v-if="styleParts.size && sizeMenuOpen" class="ap-size-menu">
+          <button v-for="n in sizeList" :key="n" class="ap-size-item"
+                  :class="{ on: n === sizeValue }" @click="pickSize(n)">{{ n }} px</button>
         </div>
         <div v-if="styleParts.opacity" class="ap-row op-row">
           <span class="ap-op-label">Krytí</span>
@@ -2455,6 +2460,16 @@ const annotSize = ref(1);          // aktuální velikost pera (výchozí = nejm
 const eraserSizes = Array.from({ length: 50 }, (_, i) => i + 1);   // panel: 1–50 px
 const ERASER_RADII = [2, 4, 6, 8, 11, 15, 20, 26];                  // koláč: rozumné kroky
 const eraserSize = ref(8);
+// Rozbalovací seznam velikosti v panelu (vlastní, ne nativní <select>).
+const sizeMenuOpen = ref(false);
+const sizeValue = computed(() => (tool.value === 'eraser' ? eraserSize.value : annotSize.value));
+const sizeList = computed(() => (tool.value === 'eraser' ? eraserSizes : penSizes));
+function pickSize(n) {
+  if (tool.value === 'eraser') setEraserSize(n);
+  else annotSize.value = Math.min(PEN_SIZE_MAX, Math.max(1, Math.round(n)));
+  sizeMenuOpen.value = false;
+}
+watch(tool, () => { sizeMenuOpen.value = false; });
 try {
   const es = Number(localStorage.getItem('noty.eraserSize'));
   if (Number.isFinite(es) && es >= 1 && es <= 50) eraserSize.value = Math.round(es);
@@ -13168,8 +13183,26 @@ async function deleteBookmark(b) {
   cursor: pointer; touch-action: manipulation;
 }
 .ap-mode.on { border-color: var(--accent); color: var(--accent); }
-/* Select místo řady čísel (tloušťka pera 1–50 px) — plochý jako zbytek panelu. */
+/* Rozbalovací seznam místo nativního <select> (ten na tabletu nešel zavřít
+   opětovným ťuknutím). Tlačítko vypadá stejně jako ostatní voliče v panelu. */
 .ap-select-row { width: 100%; gap: 8px; }
+.ap-select-btn { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; }
+.ap-select-btn.open { border-color: var(--accent); }
+.ap-caret { opacity: 0.7; font-size: 0.75rem; }
+/* Hodnoty jako malá mřížka — ťukne se na číslo, žádné posouvání dlouhého
+   seznamu; při 50 hodnotách se mřížka scrolluje (max 3 řádky). */
+.ap-size-menu {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
+  gap: 4px; max-height: 124px; overflow-y: auto; width: 100%;
+  padding: 2px; box-sizing: border-box;
+}
+.ap-size-item {
+  height: 34px; padding: 0; border-radius: 9px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--bg-elev2);
+  color: var(--text); font-size: 0.82rem; font-family: inherit;
+  touch-action: manipulation;
+}
+.ap-size-item.on { border-color: var(--accent); color: var(--accent); }
 .ap-select {
   flex: 1 1 auto; min-width: 0; height: 34px; padding: 0 8px;
   box-sizing: border-box; border-radius: 10px;

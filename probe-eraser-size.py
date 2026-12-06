@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Volba poloměru gumy (prosinec 2026).
+"""Volba poloměru gumy a velikosti v panelu (prosinec 2026).
 
-Jan: „poloměr gumy odpovídá úplnému jinému poloměru tužky“ a „v koláči mám na
-výběr jen 5 poloměrů po obrovských skocích“.
+Jan: „poloměr gumy odpovídá úplnému jinému poloměru tužky“, „v koláči mám na
+výběr jen 5 poloměrů po obrovských skocích“ a „někdy nejde select zavřít
+opětovným kliknutím na select“.
 
 Ověřuje:
   1. guma má VLASTNÍ poloměr — nezávislý na tloušťce tužky
   2. číslo v panelu i v koláči znamená POLOMĚR: mezera po přejetí = 2 × číslo
   3. volba přežije reload (localStorage)
   4. koláč nabízí 8 rozumných kroků a označí ten nejbližší zvolenému číslu
+  5. seznam velikostí je VLASTNÍ (ne nativní select) a druhé ťuknutí ho zavře
 """
 import asyncio
 import importlib.util
@@ -24,7 +26,8 @@ m.CDP_HTTP = os.environ.get("NOTY_CDP", m.CDP_HTTP)
 Harness, Check = m.Harness, m.Check
 APP = os.environ.get("NOTY_APP") or m.APP_URL
 
-SELECT = ".ap-select-row .ap-select"
+BTN = ".ap-select-row .ap-select-btn"
+ITEM = ".ap-size-item"
 
 
 async def rect(h, sel, idx=0):
@@ -33,6 +36,37 @@ async def rect(h, sel, idx=0):
         " const r = e.getBoundingClientRect();"
         " return { x: r.left + r.width/2, y: r.top + r.height/2 }; })()"
         % (json.dumps(sel), idx))
+
+
+async def size_value(h):
+    return await h.ev(
+        "(() => { const b = document.querySelector(%s);"
+        " return b ? b.textContent.replace(/\\s+/g, ' ').replace('▾', '').trim() : null; })()" % json.dumps(BTN))
+
+
+async def menu_open(h):
+    return bool(await h.ev("!!document.querySelector(%s)" % json.dumps(ITEM)))
+
+
+async def tap_btn(h):
+    r = await rect(h, BTN)
+    await h.finger_tap(r["x"], r["y"])
+    await asyncio.sleep(0.25)
+
+
+async def pick_value(h, txt):
+    await tap_btn(h)
+    hit = await h.ev(
+        "(() => { const it = [...document.querySelectorAll(%s)]"
+        ".find(e => e.textContent.replace(/\\s+/g, ' ').trim() === %s);"
+        " if (!it) return null; const r = it.getBoundingClientRect();"
+        " return { x: r.left + r.width/2, y: r.top + r.height/2 }; })()"
+        % (json.dumps(ITEM), json.dumps(txt)))
+    if not hit:
+        return "missing"
+    await h.finger_tap(hit["x"], hit["y"])
+    await asyncio.sleep(0.25)
+    return "ok"
 
 
 async def open_song(h):
@@ -65,21 +99,29 @@ async def main():
         # --- 1) nezávislost na tužce ---------------------------------------
         await h.ev("window.__barDev.setTool('pencil')")
         await h.ev("window.__barDev.annotSize.value = 20")
-        await asyncio.sleep(0.25)
-        ok("panel ukazuje tloušťku tužky", await h.ev("document.querySelector(%s).value" % json.dumps(SELECT)) == "20",
-           await h.ev("document.querySelector(%s).value" % json.dumps(SELECT)))
+        await asyncio.sleep(0.3)
+        v = await size_value(h)
+        ok("panel ukazuje tloušťku tužky", v == "20 px", {"panel": v})
         await h.ev("window.__barDev.setTool('eraser')")
-        await asyncio.sleep(0.25)
-        v = await h.ev("document.querySelector(%s).value" % json.dumps(SELECT))
-        ok("poloměr gumy se silnou tužkou nemění (zůstal 8)", v == "8", {"panel": v})
+        await asyncio.sleep(0.3)
+        v = await size_value(h)
+        ok("poloměr gumy se silnou tužkou nemění (zůstal 8)", v == "8 px", {"panel": v})
+
+        # --- 5) vlastní seznam: otevřít / zavřít / vybrat -------------------
+        await tap_btn(h)
+        opened = await menu_open(h)
+        await tap_btn(h)
+        closed = not await menu_open(h)
+        ok("druhé ťuknutí na tlačítko seznam zavře", opened and closed,
+           {"otevřeno": opened, "zavřeno": closed})
+        pick = await pick_value(h, "7 px")
+        st = await h.ev("({ size: window.__barDev.eraserSize.value, menu: !!document.querySelector(%s),"
+                        " panel: (document.querySelector(%s)||{}).textContent })"
+                        % (json.dumps(ITEM), json.dumps(BTN)))
+        ok("z panelu jde zvolit poloměr 7 px", pick == "ok" and st["size"] == 7, {"pick": pick, **st})
+        ok("po volbě se seznam sám zavře", not st["menu"], st)
 
         # --- 2) číslo = poloměr, mezera = 2× číslo --------------------------
-        await h.ev("(() => { const s = document.querySelector(%s);"
-                   " s.value = '7'; s.dispatchEvent(new Event('change', { bubbles: true })); return s.value })()" % json.dumps(SELECT))
-        await asyncio.sleep(0.3)
-        st = await h.ev("({ panel: document.querySelector(%s).value, size: window.__barDev.eraserSize.value })" % json.dumps(SELECT))
-        ok("z panelu jde zvolit poloměr 7 px", st["size"] == 7, st)
-
         pt = await h.free_point(0.45, 0.6)
         y = pt["y"]
         await h.ev("window.__barDev.setTool('pencil')")
@@ -96,8 +138,6 @@ async def main():
         its = await h.ev("window.__barDev.annotations.value.items.filter(i => i.tool === 'pencil').map(i => i.points.map(p => p.x))")
         gap = None
         if its and len(its) == 2:
-            gap = max(its[0]) - min(its[1])
-            gap = -gap if gap < 0 else gap
             gap = abs(its[1][0] - its[0][-1])
         ok("mezera po gumě = 2 × poloměr (14 px)", gap is not None and abs(gap - 14) <= 2,
            {"mezera": gap, "kusy": its})
@@ -107,8 +147,8 @@ async def main():
         await h.annot_toggle()
         await h.ev("window.__barDev.setTool('eraser')")
         await asyncio.sleep(0.3)
-        v = await h.ev("document.querySelector(%s).value" % json.dumps(SELECT))
-        ok("poloměr 7 přežil reload", v == "7", {"panel": v})
+        v = await size_value(h)
+        ok("poloměr 7 přežil reload", v == "7 px", {"panel": v})
 
         # --- 4) koláč v animovaném režimu ----------------------------------
         await h.ev("localStorage.setItem('noty.controlMode','gesture')")
@@ -117,7 +157,6 @@ async def main():
         await asyncio.sleep(0.3)
         await h.ev("window.__barDev.setTool('eraser')")
         await asyncio.sleep(0.3)
-        # koláč se otevírá z nabídky nástrojů: podržet ✏️ a ťuknout na Gumu
         annot = await rect(h, ".tb-btn[title^='Anotace']")
         await h.touch("touchStart", [(annot["x"], annot["y"], 12)])
         await asyncio.sleep(0.4)
