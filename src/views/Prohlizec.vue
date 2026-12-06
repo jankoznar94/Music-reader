@@ -7919,14 +7919,32 @@ function gmClose() {
 // obepíná ho jeden koláč (fajfka je jeho střed). Když má parametrů víc, jsou to
 // SAMOSTATNÉ koláče rozložené kolem fajfky a každý má ve svém středu vybranou
 // hodnotu. Prst vybírá úhel v tom koláči, na kterém zrovna je; fajfka zavře.
-function ringPath(cx, cy, r0, r1, a0, a1) {
+// VÝSEČ SE STEJNĚ ŠIROKOU MEZEROU po celé délce.
+// Dřív se dělila úhlem: hrany byly radiály, takže se u fajfky sbíhaly a mezera
+// se směrem ven ROZŠIŘOVALA — vypadalo to jako „rozkrájené nožem a od sebe
+// odtažené“ (Jan, prosinec 2026). Teď jsou hrany ROVNOBĚŽKY s radiálou
+// posunuté o půl mezery: mezera má stejnou šířku u fajfky i na obvodu a celý
+// koláč je symetrický.
+function ringPath(cx, cy, r0, r1, a0, a1, gap) {
+  const g = Math.max(0, gap) / 2;
+  const c0 = Math.cos(a0), s0 = Math.sin(a0);
+  const c1 = Math.cos(a1), s1 = Math.sin(a1);
+  // kolmice k radiále ve směru rostoucího úhlu (tam, kde vede mezera)
+  const n0x = -s0, n0y = c0;
+  const n1x = -s1, n1y = c1;
+  // Průsečík posunuté hrany s kružnicí: vzdálenost středu od hrany je g,
+  // takže podél radiály zbývá sqrt(r² − g²).
+  const tOut = Math.sqrt(Math.max(0, r1 * r1 - g * g));
+  const tIn = Math.sqrt(Math.max(0, r0 * r0 - g * g));
+  const sOut = { x: cx + n0x * g + c0 * tOut, y: cy + n0y * g + s0 * tOut };
+  const sIn = { x: cx + n0x * g + c0 * tIn, y: cy + n0y * g + s0 * tIn };
+  const eOut = { x: cx - n1x * g + c1 * tOut, y: cy - n1y * g + s1 * tOut };
+  const eIn = { x: cx - n1x * g + c1 * tIn, y: cy - n1y * g + s1 * tIn };
   const large = (a1 - a0) > Math.PI ? 1 : 0;
-  const x0 = cx + r1 * Math.cos(a0), y0 = cy + r1 * Math.sin(a0);
-  const x1 = cx + r1 * Math.cos(a1), y1 = cy + r1 * Math.sin(a1);
-  const x2 = cx + r0 * Math.cos(a1), y2 = cy + r0 * Math.sin(a1);
-  const x3 = cx + r0 * Math.cos(a0), y3 = cy + r0 * Math.sin(a0);
-  return `M${x0} ${y0}A${r1} ${r1} 0 ${large} 1 ${x1} ${y1}` +
-         `L${x2} ${y2}A${r0} ${r0} 0 ${large} 0 ${x3} ${y3}Z`;
+  return `M${sIn.x} ${sIn.y}L${sOut.x} ${sOut.y}` +
+         `A${r1} ${r1} 0 ${large} 1 ${eOut.x} ${eOut.y}` +
+         `L${eIn.x} ${eIn.y}` +
+         `A${r0} ${r0} 0 ${large} 0 ${sIn.x} ${sIn.y}Z`;
 }
 
 // PŮLKRUH s ROVNÝM řezem: koláč o dvou volbách se nekreslí jako dva klíny
@@ -8124,20 +8142,18 @@ function pieBuild(params) {
     const cx = g.cx, cy = g.cy, r0 = g.r0, r1 = g.r1;
     const cnt = p.items.length;
     const step = (Math.PI * 2) / cnt;
-    const sg = Math.min(step * 0.10, 0.07);
-    // Koláč o DVOU půlkách se nedělí klínem (hrany by se sbíhaly do středu =
-    // „hrany pode úhlem“), ale rovným řezem jako nožem: dvě rovnoběžné hrany
-    // a mezi nimi rovná mezera stálé šířky (Jan, listopad 2026).
+    // Mezera je ŠÍŘKA V PX (ne úhel) — stejná u fajfky i na obvodu.
     const slot = Math.max(5, Math.min(12, r1 * 0.07));
+    const gapPx = slot;
     const rm = (r0 + r1) / 2;
     const sectors = p.items.map((o, i) => {
-      const a0 = -Math.PI / 2 + i * step + sg / 2;
-      const a1 = -Math.PI / 2 + (i + 1) * step - sg / 2;
+      const a0 = -Math.PI / 2 + i * step;
+      const a1 = -Math.PI / 2 + (i + 1) * step;
       const am = (a0 + a1) / 2;
       return {
         ...o, i,
         d: cnt === 2 ? halfRingPath(cx, cy, r0, r1, i === 0, slot)
-                     : ringPath(cx, cy, r0, r1, a0, a1),
+                     : ringPath(cx, cy, r0, r1, a0, a1, gapPx),
         ix: cx + Math.cos(am) * rm,
         iy: cy + Math.sin(am) * rm,
         // Poloměr kroužku, kterým se v koláči „Styl rámu“ kreslí ukázka stylu.
@@ -13828,7 +13844,9 @@ async function deleteBookmark(b) {
    prstem — Jan: „uvnitř koláče vždy bude vybrána možnost ... a ta bude
    i vyznačená pomocí výseče“. Označení je BÍLÝ obrys (ne tělová/akcent) —
    u barevných výsečí je barva celá plocha, takže výběr musí držet obrys. */
-.pie-sec.on { fill: rgba(231, 226, 220, 0.14); stroke: #ffffff; stroke-width: 3; }
+/* Vybraná výseč má PLNÝ podklad (ne průsvitný) — přes noty pod koláčem
+   prosvítalo a působilo to jako „děravé“ (Jan, prosinec 2026). */
+.pie-sec.on { fill: #4a423b; stroke: #ffffff; stroke-width: 3; }
 .pie-sec.off { opacity: 0.35; }
 /* Barevná výseč: barva je CELÁ plocha (inline fill), takže obrys drží výběr. */
 .pie-sec.col { stroke: rgba(0, 0, 0, 0.35); stroke-width: 1.5; }
