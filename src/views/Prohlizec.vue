@@ -2405,6 +2405,18 @@ function upgradeAnnotationColors() {
   }
   return changed;
 }
+// Zbytky po gumě: kus tahu s JEDINÝM bodem se vykresluje jako puntík (viz
+// `pathD`) a v notách vypadá jako „podivný bod“ uprostřed stránky. Kreslení
+// vždy uloží aspoň 2 body (pointerdown + pointerup), takže 1-bodový tah může
+// vzniknout jen mazáním — při načtení se proto zahodí.
+function dropDanglingStrokeDots() {
+  const before = annotations.value.items.length;
+  annotations.value.items = annotations.value.items.filter(it => {
+    if (!isStroke(it)) return true;
+    return (it.points || []).length >= 2;
+  });
+  return before - annotations.value.items.length;
+}
 // Noty vložené PŘED zrcadlením mají směr nožičky v klíči („ctvrt_d“). Nový zápis
 // drží směr v `flipY` a klíč je vždy výchozí („_h“) — bez tohohle srovnání by se
 // stará nota s nožičkou dolů po přepnutí zrcadlení otočila na „nahoru“.
@@ -5665,7 +5677,8 @@ onMounted(async () => {
     jumpMarkW, jumpMarkH, jumpMarkShape, jumpMarkBorder, jumpMarkFill, jumpMarkColor,
     JUMP_MARK_SIZES, JUMP_MARK_SHAPES, setJumpMarkSize, selectJumpPart, jumpSel,
     jumpPartGeom, jumpSelOnPage, nextPage, prevPage, tool, controlMode,
-    annotSize, annotColor, eraseStrokeOnSeg, applyErase, history, redoStack, pushHistory, undoAnnot, redoAnnot };
+    annotSize, annotColor, eraseStrokeOnSeg, applyErase, history, redoStack, pushHistory, undoAnnot, redoAnnot,
+    saveAnnotations, dropDanglingStrokeDots };
   }
   await nextTick();
   loadPanelOffsets();   // panely tam, kam si je uživatel odtáhl
@@ -5724,7 +5737,9 @@ onMounted(async () => {
   const norm1 = normalizeNoteFlips();
   // Staré jemné barvy → nová výrazná paleta (rovnou, bez zásahu uživatele)
   const upg1 = upgradeAnnotationColors();
-  if (norm1 || upg1) {
+  // Zbytky po staré gumě (1-bodové kusy tahu = „podivné body“ v notách)
+  const dots1 = dropDanglingStrokeDots();
+  if (norm1 || upg1 || dots1) {
     await dbSaveAnnotations(annotationsForDb(annotations.value.items));
   }
 
@@ -10155,43 +10170,103 @@ function eraseStrokeOnSeg(it, fine, r) {
   const orig = (it.points || []);
   const n = orig.length;
   if (!n) return null;
-  const fineDist = (x, y) => {
-    if (fine.length === 1) return Math.hypot(x - fine[0].x, y - fine[0].y);
-    let d = Infinity;
-    for (let j = 0; j < fine.length - 1; j++) {
-      d = Math.min(d, distToSeg(x, y, fine[j].x, fine[j].y, fine[j + 1].x, fine[j + 1].y));
-    }
-    return d;
-  };
-  // Které VRCHOLY tahu guma zasáhla (jsou v poloměru kolečka).
-  const under = orig.map(pt => fineDist(pt.x, pt.y) <= r);
-  let any = under.some(Boolean);
-  // Které SPOJNICE guma přetíná, i když oba vrcholy zůstaly venku. Bez toho
-  // guma projede mezi dvěma vzdálenými body (rychle kreslený tah) a nesmaže
-  // nic — přesně „guma někdy vůbec nemaže“.
-  const cut = new Array(Math.max(0, n - 1)).fill(false);
-  for (let i = 0; i < n - 1; i++) {
-    if (under[i] || under[i + 1]) continue;
-    for (let j = 0; j < fine.length; j++) {
-      if (distToSeg(fine[j].x, fine[j].y, orig[i].x, orig[i].y, orig[i + 1].x, orig[i + 1].y) <= r) {
-        cut[i] = true; any = true; break;
-      }
-    }
+  // Meze gumy (kruhy o poloměru r kolem bodů dráhy) jako obdélník — úsečky
+  // mimo něj se vůbec nepočítají (jinak by guma projížděla stovky bodů).
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const f of fine) {
+    if (f.x < minX) minX = f.x; if (f.x > maxX) maxX = f.x;
+    if (f.y < minY) minY = f.y; if (f.y > maxY) maxY = f.y;
   }
-  if (!any) return null;   // nedotklo se
-  // Zbytek se dělí na SOUVISLÉ ÚSEKY PŮVODNÍHO POLE (sousedící indexy), NE
-  // podle vzdálenosti bodů! Dřív tu byl práh 1,8 px: rychle nakreslený tah má
-  // body dál od sebe, takže se po prvním přejetí gumy rozpadl na HROMADU
-  // samostatných teček (každý bod = 1-bodový kus, `pathD` ho kreslí jako
-  // puntík) a guma pak „gumovala po kouskách“. Jan, prosinec 2026.
+  minX -= r; minY -= r; maxX += r; maxY += r;
+  const segHitsBox = (ax, ay, bx, by) => !(Math.max(ax, bx) < minX || Math.min(ax, bx) > maxX
+    || Math.max(ay, by) < minY || Math.min(ay, by) > maxY);
+  if (n === 1) {
+    const p = orig[0];
+    return segHitsBox(p.x, p.y, p.x, p.y) && distToPoly(p.x, p.y, fine) <= r ? [] : null;
+  }
+  // ⚠️ Guma musí CELÝ ÚSEK OŘÍZNOUT PŘESNĚ NA KRUŽNICI, ne jen zahodit vrcholy,
+  // které do ní spadly. Dřív se mazaly celé vzorky (body tahu) → v místě řezu
+  // zůstávaly pahýly a osamocené body, které se kreslí jako PUNTÍK. Uživatel to
+  // vidí jako „podivné body“ (Jan, prosinec 2026). Teď se spočítá, kde úsečka
+  // do kruhu vstoupí a kde z něj vyjde, a čára se přeruší přesně tam — stejně
+  // jako guma v klasickém kreslicím programu.
+  const ptAt = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+  // Intervaly parametru t (0..1) úsečky a→b, které leží uvnitř některého kruhu gumy.
+  const erasedSpans = (a, b) => {
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const A = dx * dx + dy * dy;
+    const ivs = [];
+    for (const f of fine) {
+      const fx = a.x - f.x, fy = a.y - f.y;
+      if (A === 0) {
+        if (fx * fx + fy * fy <= r * r) ivs.push([0, 1]);
+        continue;
+      }
+      const B = 2 * (fx * dx + fy * dy);
+      const C = fx * fx + fy * fy - r * r;
+      const disc = B * B - 4 * A * C;
+      if (disc <= 0) continue;
+      const sq = Math.sqrt(disc);
+      let t0 = (-B - sq) / (2 * A), t1 = (-B + sq) / (2 * A);
+      if (t1 < 0 || t0 > 1) continue;
+      t0 = Math.max(0, t0); t1 = Math.min(1, t1);
+      if (t1 > t0) ivs.push([t0, t1]);
+    }
+    if (!ivs.length) return null;
+    ivs.sort((p, q) => p[0] - q[0]);
+    const merged = [ivs[0]];
+    for (let i = 1; i < ivs.length; i++) {
+      const last = merged[merged.length - 1];
+      if (ivs[i][0] <= last[1] + 1e-9) last[1] = Math.max(last[1], ivs[i][1]);
+      else merged.push(ivs[i]);
+    }
+    return merged;
+  };
   const out = [];
   let cur = [];
-  for (let i = 0; i < n; i++) {
-    if (under[i]) { if (cur.length) { out.push(mkStroke(it, cur)); cur = []; } continue; }
-    cur.push(orig[i]);
-    if (i < n - 1 && cut[i]) { out.push(mkStroke(it, cur)); cur = []; }
+  let any = false;
+  const flush = () => {
+    // Kus musí být aspoň 1,5 px dlouhý — kratší „čára“ je jen zbytek po řezu
+    // a vykreslila by se jako puntík.
+    if (cur.length >= 2) {
+      let len = 0;
+      for (let i = 1; i < cur.length; i++) len += Math.hypot(cur[i].x - cur[i - 1].x, cur[i].y - cur[i - 1].y);
+      if (len >= 1.5) out.push(mkStroke(it, cur));
+    }
+    cur = [];
+  };
+  for (let i = 0; i < n - 1; i++) {
+    const a = orig[i], b = orig[i + 1];
+    if (!segHitsBox(a.x, a.y, b.x, b.y)) {
+      if (!cur.length) cur.push(a);
+      cur.push(b);
+      continue;
+    }
+    const ivs = erasedSpans(a, b);
+    if (!ivs) {           // guma se této úsečky nedotkla
+      if (!cur.length) cur.push(a);
+      cur.push(b);
+      continue;
+    }
+    any = true;
+    let t = 0;
+    for (const [t0, t1] of ivs) {
+      if (t0 > t) {       // část před vstupem do gumy zůstává
+        if (!cur.length) cur.push(ptAt(a, b, t));
+        cur.push(ptAt(a, b, t0));
+        flush();
+      }
+      t = Math.max(t, t1);
+    }
+    if (t < 1) {          // část za výstupem z gumy zůstává
+      if (!cur.length) cur.push(ptAt(a, b, t));
+      cur.push(b);
+    } else {
+      flush();            // úsečka celá pod gumou → kus končí
+    }
   }
-  if (cur.length) out.push(mkStroke(it, cur));
+  flush();
+  if (!any) return null;   // nedotklo se
   return out;
 }
 function mkStroke(it, pts) {

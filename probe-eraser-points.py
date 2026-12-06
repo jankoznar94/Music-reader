@@ -30,6 +30,19 @@ APP = os.environ.get("NOTY_APP") or m.APP_URL
 ITEMS = "window.__barDev.annotations.value.items"
 
 
+async def set_mode(h, mode):
+    await h.ev("localStorage.setItem('noty.controlMode', %s)" % json.dumps(mode))
+    await h.ev("localStorage.setItem('topbarHidden','0')")
+    await h.open()
+    await h.wait_for("document.querySelectorAll('.author-group').length > 0", timeout=30, label="library")
+    await h.ev(h.expand_authors_js())
+    await h.wait_for("document.querySelectorAll('li.song').length > 0", timeout=10, label="authors")
+    await h.click(".song-name")
+    await h.wait_for("!!document.querySelector('.tb-page')", timeout=40, label="viewer")
+    await h.wait_for("!document.querySelector('.viewer-loading')", timeout=40, label="page")
+    await asyncio.sleep(1.0)
+
+
 async def items(h):
     return await h.ev(
         "(() => %s.filter(i => i.tool !== 'barnumber').map(i => ({ tool: i.tool,"
@@ -92,8 +105,20 @@ async def main():
            len(its) == 2 and all(i["n"] > 1 for i in its), its)
         ok("kusy si drží barvu i tloušťku tahu",
            len(its) == 2 and all(i["color"] == base.get("color") and i["w"] == base.get("w") for i in its), its)
+        # Mezera musí být PŘESNĚ 2× poloměr gumy (32 px) — dřív zůstávaly
+        # pahýly podle vzorků tahu a ty se kreslily jako puntíky. Střed mezery
+        # není 400 px: souřadnice vrstvy jsou posunuté proti obrazovce.
+        gap = (its[1]["x0"] - its[0]["x1"]) if len(its) == 2 else None
         ok("levý kus končí u gumy a pravý začíná za ní",
-           len(its) == 2 and its[0]["x1"] < 400 < its[1]["x0"], its)
+           len(its) == 2 and its[0]["x1"] < its[1]["x0"], its)
+        ok("mezera po gumě je přesně 2× poloměr (32 px)", gap is not None and abs(gap - 32) <= 2,
+           {"mezera": gap})
+        # Žádný kus nesmí být kratší než 1,5 px (to by byl puntík)
+        shortest = await h.ev("""(() => { const its = window.__barDev.annotations.value.items.filter(i => i.tool === 'pencil');
+          let m = Infinity;
+          for (const it of its) { let L = 0; for (let i = 1; i < it.points.length; i++) L += Math.hypot(it.points[i].x - it.points[i-1].x, it.points[i].y - it.points[i-1].y); m = Math.min(m, L); }
+          return m; })()""")
+        ok("žádný kus není kratší než 1,5 px (žádné tečky)", shortest >= 1.5, {"nejkratší": shortest})
 
         # --- 5) undo v jednom kroku ---------------------------------------
         await h.ev("window.__barDev.annotations.value.items = []")
@@ -123,6 +148,20 @@ async def main():
         its = await items(h)
         ok("jedno Undo vrátí celý tah zpět (ne aby se mazal po kouskách)",
            len(its) == 1 and its[0]["n"] >= 2, its)
+
+        # --- 6) staré zbytky po gumě se při načtení zahodí -------------------
+        await h.ev("(() => { window.__barDev.annotations.value.items.push({"
+                   " id: 'dotX', page: 0, tool: 'pencil', color: '#111111',"
+                   " opacity: 1, width: 4, points: [{ x: 500, y: 500 }] });"
+                   " window.__barDev.saveAnnotations(); return 1 })()")
+        await asyncio.sleep(0.6)
+        n = await h.ev("window.__barDev.annotations.value.items.length")
+        ok("puntík je v datech před reloadem", n >= 1, {"items": n})
+        await set_mode(h, "button")
+        await h.annot_toggle()
+        its = await items(h)
+        ok("1-bodový zbytek po gumě se při načtení zahodí",
+           all(i["n"] >= 2 for i in its), its)
 
     raise SystemExit(ok.report())
 
