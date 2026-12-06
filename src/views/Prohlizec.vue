@@ -35,10 +35,26 @@
                v jedné svislé liště (Jan, listopad 2026: „horní lišta už je
                přeplněná“). Dotek lištu rozbalí, tah vybírá, puštění otevře
                okno, které dřív dělalo kliknutí na jednotlivé tlačítko. -->
-          <button class="tb-btn" data-gm-group="navig"
+          <!-- ANIMOVANÝ režim: jedna ikona pro celou skupinu (svislá lišta).
+               TLAČÍTKOVÝ režim: stejná čtyři samostatná tlačítka jako dřív —
+               skupina patří gestu, ne tlačítkům (Jan, prosinec 2026: „v
+               tlačítkovém režimu musí zůstat vše při starém“). -->
+          <button v-if="isGestureMode" class="tb-btn" data-gm-group="navig"
                   @pointerdown.prevent="onGroupDown($event, 'navig')"
                   :class="{ on: (gm.open && gm.mode === 'panel' && gm.groupKey === 'navig') || bookmarkMode || mkPanelOpen || jumpMode || barnumMode }"
                   title="Záložky, značky, skoky a čísla taktů">🔖</button>
+          <template v-else>
+            <button class="tb-btn" @click="openBookmark" :class="{ on: bookmarkMode }" title="Přidat záložku na tuto stránku">🔖</button>
+            <button class="tb-btn tb-mark" @click="openMarks" :class="{ on: mkPanelOpen }"
+                    title="Značky — skoky na písmena a čísla záchytných bodů">A</button>
+            <button class="tb-btn" @click="toggleJumpMode" :class="{ on: jumpMode }" title="Vytvořit skok (Da Capo / VIDE)">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>
+            </button>
+            <button class="tb-btn" @click="toggleBarnum" :class="{ on: barnumMode }"
+                    title="Číslování taktů — vkládat čísla a číst vytištěná (lupa)">
+              <span class="tb-glyph-1">1</span>
+            </button>
+          </template>
         </div>
         <!-- Rezerva: drží místo pro počítadlo, které je na přesném středu lišty -->
         <div class="tb-mid-space" />
@@ -87,15 +103,28 @@
         <!-- Jedno tlačítko pro veškeré uložené zobrazení: po klepnutí se
              otevře menu preferencí (stránka / celá skladba / rám) s vlastním
              košem u každé skupiny. -->
-        <!-- SKUPINA „ZOBRAZENÍ“ — zvětšení, rotace a vycentrování v jedné svislé
-             liště (Jan, listopad 2026). Na tlačítku zůstává VIDĚT zvětšení,
-             takže se uživatel nemusí ptát, jak je stránka velká. -->
-        <button class="tb-btn zoom-btn" data-gm-group="view"
+        <!-- SKUPINA „ZOBRAZENÍ“ — v animovaném režimu jedna svislá lišta; na
+             tlačítku zůstává VIDĚT zvětšení. V TLAČÍTKOVÉM režimu zůstávají
+             tři samostatná tlačítka jako dřív (vycentrovat · zvětšení · rotace). -->
+        <button v-if="isGestureMode" class="tb-btn zoom-btn" data-gm-group="view"
                 @pointerdown.prevent="onGroupDown($event, 'view')"
                 :class="{ on: (gm.open && gm.mode === 'panel' && gm.groupKey === 'view') || zoomPanelOpen || rotPanelOpen || prefsPanelOpen }"
                 title="Zobrazení — zvětšení, rotace a vycentrování">
           {{ Math.round(zoom * 100) }}%
         </button>
+        <template v-else>
+          <button class="tb-btn sm" :class="{ on: prefsPanelOpen }" @click="togglePrefsPanel"
+                  title="Vycentrovat a preference zobrazení">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+          </button>
+          <button class="tb-btn zoom-btn" @click="toggleZoomPanel" :class="{ on: zoomPanelOpen }" title="Zvětšení a posun">
+            {{ Math.round(zoom * 100) }}%
+          </button>
+          <button class="tb-btn zoom-btn" @click="toggleRotPanel" :class="{ on: rotPanelOpen }" title="Rotace stránky">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg>
+            <span class="tb-rot-deg">{{ rotLabel }}</span>
+          </button>
+        </template>
         <button class="tb-btn" @click="toggleSlider" :class="{ on: sliderOpen }" title="Slider stránek">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 3v18"/></svg>
         </button>
@@ -1276,15 +1305,31 @@
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9h16"/><path d="M4 15h16"/></svg>
             </button>
 
-            <!-- Režim úpravy: název se mění PŘÍMO tady na řádku (Jan, Oct 2026).
+            <!-- Režim úpravy: název I STRÁNKA se mění PŘÍMO tady na řádku
+                 (Jan, Oct 2026 název; prosinec 2026 stránka — dřív se musela
+                 záložka s chybnou stránkou smazat a udělat znovu).
                  Enter/Blur uloží, Escape zavře bez uložení. -->
             <template v-if="bookmarkEditingId === row.b.id">
-              <span class="jp-item-label dim">str. {{ withOffset(dispPage(row.b.page)) }}</span>
               <input
                 :ref="setBmEditInput"
+                v-model="bmEditPage"
+                class="jp-input bm-page-input"
+                inputmode="numeric"
+                placeholder="Str."
+                title="Číslo stránky záložky"
+                @pointerdown="bmEditFieldDown"
+                @keyup.enter="commitBookmarkEdit"
+                @keyup.esc="cancelBookmarkEdit"
+                @blur="commitBookmarkEdit"
+                @touchstart.stop
+                @touchmove.stop
+                @touchend.stop
+              />
+              <input
                 v-model="bmEditLabel"
                 class="jp-input jp-input-edit"
                 placeholder="Text záložky"
+                @pointerdown="bmEditFieldDown"
                 @keyup.enter="commitBookmarkEdit"
                 @keyup.esc="cancelBookmarkEdit"
                 @blur="commitBookmarkEdit"
@@ -5460,6 +5505,7 @@ const bookmarkMode = ref(false);  // režim přidávání záložky
 const bookmarkLabel = ref('');    // text záložky (volitelný)
 const bookmarkEditingId = ref(null); // id záložky, jejíž řádek je právě v režimu úpravy
 const bmEditLabel = ref('');         // text v inputu NA ŘÁDKU (ne v poli pro novou)
+const bmEditPage = ref('');          // číslo stránky v inputu na řádku (zobrazené číslo)
 const bmEditInput = ref(null);       // element inputu v řádku (fokus po tapu na tužku)
 // v-for → funkční ref (pole elementů); vždy drží jen jediný prvek v úpravě.
 function setBmEditInput(el) {
@@ -7585,6 +7631,10 @@ function gmOpen(mode = 'tools', items = [], el = annotBtnEl.value, groupKey = ''
 // nemá druhý význam jako ✏️) a prst rovnou vybírá tahem. Puštění bez pohybu
 // jen lištu nechá otevřenou — teprve klepnutí na kolečko otevře okno.
 function onGroupDown(e, key) {
+  // Skupiny patří ANIMOVANÉMU režimu. Tlačítkový režim má samostatná tlačítka
+  // (záložky, značky, skoky, čísla / vycentrovat, zvětšení, rotace), takže se
+  // svislá lišta nesmí otevřít ani omylem (Jan, prosinec 2026).
+  if (!isGestureMode.value) return;
   const el = e.currentTarget;
   // Druhé ťuknutí na TOTÉŽ tlačítko lištu ZAVŘE — a spolu s ní i OKNA, která
   // k té skupině patří (zoom / rotace / vycentrování), ne jen svislou lištu
@@ -7712,9 +7762,17 @@ function gmTapItem(i) {
 function gmUp() {
   if (!gm.open || gm.closing) return;
   gm.holding = false;
-  if (gm.mode === 'panel' || gm.mode === 'tap') {
-    // Skupina / nabídka po ťuknutí: puštění po TAŽENÍ potvrdí volbu. Puštění bez
-    // pohybu lištu nechá otevřenou — uživatel pak klepne na kolečko, které chce.
+  if (gm.mode === 'panel') {
+    // SKUPINA (záložky / značky / skoky / čísla / zobrazení): puštění prstu
+    // NIKDY neotevře okno samo. Dřív puštění po sebemenším tahu potvrdilo
+    // položku pod prstem (`gm.moved` > 6 px) a uživatel, který jen ťukl na
+    // tlačítko skupiny, dostal rovnou otevřené okno záložek, aniž si něco
+    // vybral (Jan, prosinec 2026). Okno otevírá VÝHRADNĚ klepnutí na kolečko.
+    return;
+  }
+  if (gm.mode === 'tap') {
+    // Nabídka po ťuknutí na ✏️: puštění po TAŽENÍ volbu potvrdí, puštění bez
+    // pohybu nechá lištu otevřenou (uživatel pak klepne na kolečko).
     if (gm.moved) gmFinishTool();
     return;
   }
@@ -10328,6 +10386,16 @@ function panelStyle(name) {
   const o = panelOffsets.value[name];
   return { '--pd-x': (o ? o.x : 0) + 'px', '--pd-y': (o ? o.y : 0) + 'px' };
 }
+// Horní mez posunu panelu: panel se NESMÍ dostat pod hlavní lištu, jinak jeho
+// úchyt (jediná cesta, jak ho vrátit / odtáhnout) zmizí pod lištou a panel
+// zůstane viset vysoko a nepohyblivý (Jan, prosinec 2026). Když je lišta
+// schovaná, platí jen rezerva od okraje displeje.
+function panelTopLimit() {
+  const bar = document.querySelector('.top-bar');
+  if (!bar || barHidden.value) return 8;
+  const r = bar.getBoundingClientRect();
+  return Math.max(8, Math.round(r.bottom) + 6);
+}
 // Gesto patří panelu, ne listování stránek: `.viewer` poslouchá dotyky PASIVNĚ,
 // takže tah po úchytu by jinak zároveň obracel stránky (stejná pojistka jako
 // u přetahování záložek — touch-action: none na úchytu + stop u pointerdown).
@@ -10337,6 +10405,7 @@ function panelStyle(name) {
 // dostat klepnutím zpět na výchozí místo — mimo displej by se ztratil.
 function rescuePanelOffsets() {
   const M = 8;
+  const topLimit = panelTopLimit();
   const out = { ...panelOffsets.value };
   let changed = false;
   for (const name of Object.keys(out)) {
@@ -10347,14 +10416,14 @@ function rescuePanelOffsets() {
     let dx = 0, dy = 0;
     if (r.left < 0) dx = -r.left + M;
     else if (r.right > window.innerWidth) dx = window.innerWidth - M - r.right;
-    if (r.top < 0) dy = -r.top + M;
+    if (r.top < topLimit) dy = topLimit - r.top;
     else if (r.bottom > window.innerHeight) dy = window.innerHeight - M - r.bottom;
     if (dx || dy) { out[name] = { x: o.x + dx, y: o.y + dy }; changed = true; }
   }
   if (changed) { panelOffsets.value = out; savePanelOffsets(); }
 }
 // Otevření kteréhokoli panelu zkontroluje, že jeho úchyt je na displeji.
-watch([zoomPanelOpen, rotPanelOpen, pagesPanelOpen, sharePanelOpen, jumpMode, bookmarkMode, annotMode, tool],
+watch([zoomPanelOpen, rotPanelOpen, pagesPanelOpen, sharePanelOpen, jumpMode, bookmarkMode, annotMode, tool, barHidden],
   () => { nextTick(rescuePanelOffsets); });
 
 function panelDragStart(e, name) {
@@ -10378,10 +10447,13 @@ function panelDragMove(e) {
   if (!_panelDrag) return;
   const M = 8;   // rezerva od okraje displeje, aby byl úchyt pořád chytatelný
   const gp = _panelDrag.grip;
-  // Posun se OMEZÍ (clamp): úchyt musí zůstat na displeji, jinak panel zmizí.
+  // Posun se OMEZÍ (clamp): úchyt musí zůstat na displeji a NIKDY ne pod horní
+  // lištou — tam by ho lišta zakryla a panel by se už nedal odtáhnout (Jan,
+  // prosinec 2026: „nemělo by být možné okna takhle vysoko posunout“).
+  const topMin = panelTopLimit();
   const dx = Math.min(Math.max(e.clientX - _panelDrag.x0, M - gp.left),
                       window.innerWidth - M - gp.right);
-  const dy = Math.min(Math.max(e.clientY - _panelDrag.y0, M - gp.top),
+  const dy = Math.min(Math.max(e.clientY - _panelDrag.y0, topMin - gp.top),
                       window.innerHeight - M - gp.bottom);
   _panelMoved = Math.max(_panelMoved, Math.abs(e.clientX - _panelDrag.x0) + Math.abs(e.clientY - _panelDrag.y0));
   panelOffsets.value = {
@@ -11309,6 +11381,7 @@ function mkDragCancel() { mkCleanup(); }
 function resetBookmarkEdit() {
   bookmarkEditingId.value = null;
   bmEditLabel.value = '';
+  bmEditPage.value = '';
 }
 async function closeBookmarkPanel() {
   // Rozepsaný název na řádku se při zavření uloží (uzavření panelu = potvrzení).
@@ -11357,6 +11430,9 @@ async function saveBookmark() {
 function startBookmarkEdit(b) {
   bookmarkEditingId.value = b.id;
   bmEditLabel.value = b.label || '';
+  // Stránka se předvyplní ČÍSLEM, které uživatel vidí v notách (včetně posunu
+  // číslování), aby se do pole psalo stejné číslo jako do „Přejít na stránku“.
+  bmEditPage.value = String(withOffset(dispPage(b.page)));
   nextTick(() => {
     const el = bmEditInput.value;
     if (el) { el.focus(); el.select?.(); }
@@ -11365,13 +11441,34 @@ function startBookmarkEdit(b) {
 function cancelBookmarkEdit() {
   resetBookmarkEdit();
 }
+// Přepnutí mezi dvěma poli na řádku (stránka ↔ název) nesmí uložit a zavřít
+// úpravu: tapem na druhé pole vyhodí to první `blur`, který by jinak commitl
+// a input zmizel. Krátké okno po stisku pole proto commit ignoruje.
+let _bmFieldDownUntil = 0;
+function bmEditFieldDown() { _bmFieldDownUntil = Date.now() + 300; }
 async function commitBookmarkEdit() {
+  if (Date.now() < _bmFieldDownUntil) return;   // jen přesun fokusu, ne uložení
   const id = bookmarkEditingId.value;
   if (!id) return;
   const b = bookmarks.value.find(x => x.id === id);
+  if (!b) { resetBookmarkEdit(); return; }
   const label = bmEditLabel.value.trim();
-  if (b && b.label !== label) {
-    b.label = label;   // mění se jen text, stránka zůstává
+  // STRÁNKA: uživatel píše číslo, které vidí (počítadlo / přejít na stránku).
+  // Překládá se zpět na index do PDF přes slotForDisplayed, aby fungovalo
+  // i s posunem číslování a skoky v číslech. Neplatné číslo = stránka se nemění.
+  let page = b.page;
+  const rawPage = String(bmEditPage.value).trim();
+  const n = parseInt(rawPage, 10);
+  if (rawPage && Number.isFinite(n)) {
+    const target = visiblePages.value[slotForDisplayed(n)];
+    if (target != null && target !== b.page) page = target;
+  }
+  if (b.label !== label || b.page !== page) {
+    b.label = label;
+    b.page = page;
+    // Ruční pořadí: po změně stránky by záložka zůstala na místě podle starého
+    // čísla — když si uživatel pořadí nepřerovnal, srovná se podle stránky.
+    if (!bmManualOrder.value) bookmarks.value.sort((x, y) => x.page - y.page);
     await dbSaveBookmarks({ songId: song.id, items: bookmarks.value, manualOrder: bmManualOrder.value });
   }
   resetBookmarkEdit();
@@ -12461,6 +12558,9 @@ async function deleteBookmark(b) {
 /* Input PŘÍMO V ŘÁDKU záložky (přejmenování na místě) — o něco menší než
    pole pro novou záložku, ať se řádek nerozjede do výšky. */
 .jp-input-edit { padding: 5px 8px; font-size: 0.85rem; }
+/* Číslo stránky v řádku záložky — úzké pole vedle názvu (nesmí ukrást celý
+   řádek, název potřebuje místo). */
+.jp-input.bm-page-input { flex: 0 0 auto; width: 58px; padding: 5px 6px; font-size: 0.85rem; text-align: center; }
 .jp-close { background: var(--bg-elev2); border: 1px solid var(--border); border-radius: 10px; padding: 8px; color: var(--text); cursor: pointer; }
 
 /* Značky — dvě sekce (Čísla / Písmena), ploché bez hoverů (mobilní PWA). */

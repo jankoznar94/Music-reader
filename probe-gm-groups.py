@@ -165,6 +165,16 @@ async def main():
         ok("dotyk mimo lištu ji zavře", not st["open"], st)
         ok("dotyk mimo lištu nic nenakreslí", before == after, {"before": before, "after": after})
 
+        # Ťuknutí mimo lištu (mimo panely) lištu v appce SCHOVÁ — pro další kroky
+        # ji zase ukázat a změřit tlačítka znovu. Dřív tu sonda používala
+        # souřadnice z doby, kdy lišta byla vidět, a ťukala mimo displej
+        # (falešné „lišta nástrojů se neotevřela“).
+        await h.ev("(() => { const el = document.querySelector('.top-bar');"
+                   " const c = el && el.__vueParentComponent;"
+                   " if (c && c.setupState) c.setupState.barHidden = false; return 1 })()")
+        await asyncio.sleep(0.35)
+        annot = await rect(h, ".tb-btn[title^='Anotace']")
+
         # --- 5) hláška „vyber místo“ ----------------------------------------
         await h.touch("touchStart", [(annot["x"], annot["y"], 12)])
         await asyncio.sleep(0.4)
