@@ -82,6 +82,32 @@ async def main():
         ok("číslování taktů má vlastní tlačítko",
            any(x.startswith("Číslování taktů") for x in titles), titles)
 
+        # --- lišta se nesmí překrývat (14 tlačítek + počítadlo) -------------
+        ov = await h.ev("""(() => {
+          const els = [...document.querySelectorAll('.top-bar .tb-btn, .top-bar .tb-page')];
+          const R = els.map(e => ({ t: (e.title || e.textContent || '').trim(), r: e.getBoundingClientRect() }));
+          const bad = [];
+          for (let i = 0; i < R.length; i++) for (let j = i + 1; j < R.length; j++) {
+            const a = R[i].r, b = R[j].r;
+            if (a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5) bad.push([R[i].t, R[j].t]);
+          }
+          return bad; })()""")
+        ok("tlačítka lišty se na 800 px nepřekrývají", len(ov) == 0, ov)
+        await h.set_tablet(390, 844, 2)
+        await asyncio.sleep(0.6)
+        ov2 = await h.ev("""(() => {
+          const els = [...document.querySelectorAll('.top-bar .tb-btn')];
+          const R = els.map(e => ({ t: (e.title || '').trim(), r: e.getBoundingClientRect() }));
+          const bad = [];
+          for (let i = 0; i < R.length; i++) for (let j = i + 1; j < R.length; j++) {
+            const a = R[i].r, b = R[j].r;
+            if (a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5) bad.push([R[i].t, R[j].t]);
+          }
+          return bad; })()""")
+        ok("tlačítka lišty se na 390 px nepřekrývají", len(ov2) == 0, ov2)
+        await h.set_tablet(800, 1280, 2)
+        await asyncio.sleep(0.6)
+
         # ťuknutí na záložky otevře okno záložek (žádná svislá lišta)
         bm_btn = await rect(h, ".tb-btn[title^='Přidat záložku']")
         await h.finger_tap(bm_btn["x"], bm_btn["y"])

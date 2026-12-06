@@ -1,6 +1,7 @@
 <template>
   <div
     class="viewer"
+    :class="{ 'mode-button': !isGestureMode }"
     ref="viewerEl"
     :style="{ '--topbar-h': barPad + 'px', '--page-pad': 'calc(8px + max(env(safe-area-inset-top, 0px), env(safe-area-inset-bottom, 0px)))', '--page-pad-b': 'calc(8px + max(env(safe-area-inset-top, 0px), env(safe-area-inset-bottom, 0px)))', '--edge-w': edgeW + 'px' }"
     @touchstart.passive="onTouchStart"
@@ -5663,7 +5664,8 @@ onMounted(async () => {
     mkStripGroups, mkStripOpenKey, goStripGroup, mkStripManual, mkStripPickKey, mkStripCurrentKey,
     jumpMarkW, jumpMarkH, jumpMarkShape, jumpMarkBorder, jumpMarkFill, jumpMarkColor,
     JUMP_MARK_SIZES, JUMP_MARK_SHAPES, setJumpMarkSize, selectJumpPart, jumpSel,
-    jumpPartGeom, jumpSelOnPage, nextPage, prevPage, tool, controlMode };
+    jumpPartGeom, jumpSelOnPage, nextPage, prevPage, tool, controlMode,
+    annotSize, annotColor, eraseStrokeOnSeg, applyErase, history, redoStack, pushHistory, undoAnnot, redoAnnot };
   }
   await nextTick();
   loadPanelOffsets();   // panely tam, kam si je uživatel odtáhl
@@ -9301,29 +9303,7 @@ function onLayerMove(e) {
     }
     fine.push(seg[seg.length - 1]);
     const eraserR = Math.max(4, activeItem.value.width || 4) / 2; // poloměr
-    let changed = false;
-    const items = annotations.value.items;
-    const next = [];
-    for (const x of items) {
-      if (x.page !== currentPage.value) { next.push(x); continue; }
-      // Tah (tužka/zvýrazňovač): rozdělit jen podle nového úseku
-      if (isStroke(x)) {
-        const parts = eraseStrokeOnSeg(x, fine, eraserR);
-        if (parts === null) { next.push(x); continue; }
-        changed = true;
-        next.push(...parts);
-        continue;
-      }
-      // Klín / text / dynamika: smazat, když se dotkneš
-      if (segOnUnder(fine, eraserR, x)) { changed = true; continue; }
-      next.push(x);
-    }
-    // History se ukládá JEŠTĚ PŘED přiřazením nové podoby
-    if (changed) {
-      if (!_eraserHistoryPushed) { pushHistory(); _eraserHistoryPushed = true; }
-    }
-    annotations.value.items = next;
-    if (changed) saveAnnotations();
+    applyErase(fine, eraserR);
     return;
   }
   // Tužka / zvýraznění: přidat body
@@ -9465,9 +9445,15 @@ function onLayerUp(e) {
   _activePointerId = null;
   const it = activeItem.value;
 
-  // Guma: okamžité mazání už běží v onLayerMove; tady jen ukončíme tah
+  // Guma: okamžité mazání už běží v onLayerMove; tady jen ukončíme tah.
+  // Ťuknutí BEZ tahu (jeden bod) musí taky mazat — jinak guma „nic nedělá“,
+  // dokud s ní uživatel nepohne (Jan, prosinec 2026).
   if (tool.value === 'eraser') {
     _logEv('  up: guma');
+    if ((it.points || []).length < 2) {
+      const last = (it.points && it.points[it.points.length - 1]) || toLayerCoords(e);
+      applyErase([{ x: last.x, y: last.y }], Math.max(4, it.width || 4) / 2);
+    }
     activeItem.value = null;
     _activePointerId = null;
     _prev = null;
@@ -10063,6 +10049,8 @@ function strokeUnder(pts, w, it) {
 
 // Vzdálenost bodu od lomené čáry poly (fine segment) = minimum přes úsečky
 function distToPoly(px, py, poly) {
+  if (!poly || !poly.length) return Infinity;
+  if (poly.length === 1) return Math.hypot(px - poly[0].x, py - poly[0].y);
   let best = Infinity;
   for (let i = 0; i < poly.length - 1; i++) {
     const d = distToSeg(px, py, poly[i].x, poly[i].y, poly[i + 1].x, poly[i + 1].y);
@@ -10102,6 +10090,13 @@ function segOnUnder(fine, r, it) {
     }
     const x1 = Math.min(it.x1, it.x2), y1 = Math.min(it.y1, it.y2);
     const x2 = Math.max(it.x1, it.x2), y2 = Math.max(it.y1, it.y2);
+    // Ťuknutí gumou (jediný bod): rozhoduje vzdálenost bodu od obdélníku.
+    if (fine.length === 1) {
+      const f = fine[0];
+      const dx = Math.max(x1 - f.x, 0, f.x - x2);
+      const dy = Math.max(y1 - f.y, 0, f.y - y2);
+      return Math.hypot(dx, dy) <= r;
+    }
     // zkontroluj, jestli guma přejela přes obdélník (segment protne box)
     for (let j = 0; j < fine.length - 1; j++) {
       const a = fine[j], b = fine[j + 1];
@@ -10128,46 +10123,82 @@ function segCrossRect(ax, ay, bx, by, rx1, ry1, rx2, ry2) {
   return false;
 }
 
-// Guma na tahu (tužka/zvýrazňovač): vhodí jen BODY čáry, které jsou uvnitř
-// poloměru r od dráhy gumy (fine), a zbylé sousedící body rozdělí na souvislé
-// kusy. Zachovává i kusy s 1 bodem (vykreslí se jako tečka), takže krátký tah
-// protnutý gumou se nikdy celý nevypustí — guma smaže jen to, co protne.
-// Vrací pole nových itemů (0 = celý tah pryč, null = kousek není kontakt).
+// Guma: jedno místo, kde se skutečně maže — používají ho tah (každý snímek
+// maže nový úsek dráhy) i ťuknutí bez tahu (guma smaže, co je pod kolečkem).
+// History se ukládá JEDNOU za tah, a to PŘED přiřazením nové podoby.
+function applyErase(fine, eraserR) {
+  let changed = false;
+  const items = annotations.value.items;
+  const next = [];
+  for (const x of items) {
+    if (x.page !== currentPage.value) { next.push(x); continue; }
+    // Tah (tužka/zvýrazňovač): rozdělit jen podle nového úseku
+    if (isStroke(x)) {
+      const parts = eraseStrokeOnSeg(x, fine, eraserR);
+      if (parts === null) { next.push(x); continue; }
+      changed = true;
+      next.push(...parts);
+      continue;
+    }
+    // Klín / text / dynamika: smazat, když se dotkneš
+    if (segOnUnder(fine, eraserR, x)) { changed = true; continue; }
+    next.push(x);
+  }
+  if (!changed) return false;
+  if (!_eraserHistoryPushed) { pushHistory(); _eraserHistoryPushed = true; }
+  annotations.value.items = next;
+  saveAnnotations();
+  return true;
+}
+
 function eraseStrokeOnSeg(it, fine, r) {
   const orig = (it.points || []);
-  if (!orig.length) return null;
-  const keep = [];
-  for (const pt of orig) {
-    let under = false;
+  const n = orig.length;
+  if (!n) return null;
+  const fineDist = (x, y) => {
+    if (fine.length === 1) return Math.hypot(x - fine[0].x, y - fine[0].y);
+    let d = Infinity;
     for (let j = 0; j < fine.length - 1; j++) {
-      if (distToSeg(pt.x, pt.y, fine[j].x, fine[j].y, fine[j + 1].x, fine[j + 1].y) <= r) {
-        under = true; break;
+      d = Math.min(d, distToSeg(x, y, fine[j].x, fine[j].y, fine[j + 1].x, fine[j + 1].y));
+    }
+    return d;
+  };
+  // Které VRCHOLY tahu guma zasáhla (jsou v poloměru kolečka).
+  const under = orig.map(pt => fineDist(pt.x, pt.y) <= r);
+  let any = under.some(Boolean);
+  // Které SPOJNICE guma přetíná, i když oba vrcholy zůstaly venku. Bez toho
+  // guma projede mezi dvěma vzdálenými body (rychle kreslený tah) a nesmaže
+  // nic — přesně „guma někdy vůbec nemaže“.
+  const cut = new Array(Math.max(0, n - 1)).fill(false);
+  for (let i = 0; i < n - 1; i++) {
+    if (under[i] || under[i + 1]) continue;
+    for (let j = 0; j < fine.length; j++) {
+      if (distToSeg(fine[j].x, fine[j].y, orig[i].x, orig[i].y, orig[i + 1].x, orig[i + 1].y) <= r) {
+        cut[i] = true; any = true; break;
       }
     }
-    if (!under) keep.push(pt);
   }
-  if (keep.length === orig.length) return null;   // nedotklo se
-  if (keep.length === 0) return [];                 // celý tah pryč
-  // rozdělit zbylé body na souvislé podsahy (sousedící body ≤1.7px k sobě;
-  // izolované body zůstanou jako samostatné kusy a vykreslí se jako tečky)
+  if (!any) return null;   // nedotklo se
+  // Zbytek se dělí na SOUVISLÉ ÚSEKY PŮVODNÍHO POLE (sousedící indexy), NE
+  // podle vzdálenosti bodů! Dřív tu byl práh 1,8 px: rychle nakreslený tah má
+  // body dál od sebe, takže se po prvním přejetí gumy rozpadl na HROMADU
+  // samostatných teček (každý bod = 1-bodový kus, `pathD` ho kreslí jako
+  // puntík) a guma pak „gumovala po kouskách“. Jan, prosinec 2026.
   const out = [];
   let cur = [];
-  for (let i = 0; i < keep.length; i++) {
-    if (cur.length) cur.push(keep[i]);
-    else cur = [keep[i]];
-    const next = keep[i + 1];
-    const last = cur[cur.length - 1];
-    if (i === keep.length - 1 || !next || Math.hypot(next.x - last.x, next.y - last.y) > 1.8) {
-      out.push(mkStroke(it, cur.slice()));   // i 1-bodový kus zachovej (tečka)
-      cur = [];
-    }
+  for (let i = 0; i < n; i++) {
+    if (under[i]) { if (cur.length) { out.push(mkStroke(it, cur)); cur = []; } continue; }
+    cur.push(orig[i]);
+    if (i < n - 1 && cut[i]) { out.push(mkStroke(it, cur)); cur = []; }
   }
+  if (cur.length) out.push(mkStroke(it, cur));
   return out;
 }
 function mkStroke(it, pts) {
   return {
     id: crypto.randomUUID(), page: it.page,
     tool: it.tool, color: it.color, opacity: it.opacity, width: it.width,
+    ...(it.free ? { free: true } : {}),
     points: pts.map(pt => ({ x: pt.x, y: pt.y })),
   };
 }
@@ -12019,6 +12050,23 @@ async function deleteBookmark(b) {
   transform: translate(-50%, -50%);
   z-index: 1;
 }
+/* TLAČÍTKOVÝ REŽIM má 14 tlačítek (oproti 9 se skupinami v animovaném).
+   Při pevné velikosti se na středních šířkách skupiny zmáčknou a počítadlo
+   přejede přes tlačítka — naměřeno na 800 px: počítadlo 268–325 přes
+   „Číslování taktů" 238–286 a „Zpět" 263–311, takže ťuk na Zpět chytlo
+   počítadlo. Velikost tlačítek se proto v tlačítkovém režimu počítá z šířky
+   displeje, aby se celá lišta vešla. */
+.viewer.mode-button .top-bar { --tb: clamp(26px, calc((100vw - 140px) / 17.5), 48px); }
+@media (max-width: 620px) {
+  .viewer.mode-button .top-bar { --tb: clamp(24px, calc((100vw - 100px) / 15), 36px); }
+}
+/* Na úzkém telefonu se 14 tlačítek do řádku nevejde. Skupiny se NESMÍ
+   zmenšit (jinak se tlačítka překryjí) — lišta se posune prstem do strany. */
+@media (max-width: 480px) {
+  .viewer.mode-button .tb-side { flex: 0 0 auto; }
+  .viewer.mode-button .tb-mid-space { flex: 0 0 auto; min-width: 4px; }
+}
+
 /* ÚZKÝ DISPLEJ: absolutní střed přestane být bezpečný — lišta má po vytažení
    ukládacích tlačítek 10 tlačítek a pravá skupina se dostane POD počítadlo.
    Naměřeno (probe-breakpoint.py): volné místo mezi počítadlem a skupinami
