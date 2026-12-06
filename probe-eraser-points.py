@@ -82,7 +82,7 @@ async def main():
 
         # --- 3) počátek gumování nic nemění ---------------------------------
         await h.ev("window.__barDev.setTool('eraser')")
-        await h.ev("window.__barDev.annotSize.value = 32")   # poloměr 16 px
+        await h.ev("window.__barDev.setEraserSize(16)")   # poloměr 16 px
         await asyncio.sleep(0.2)
         cnt0 = len(await items(h))
         await h.touch("touchStart", [(400, y, 12)])
@@ -127,7 +127,7 @@ async def main():
         await h.pen_stroke(250, y, 550, y + 6, steps=4)
         await asyncio.sleep(0.3)
         await h.ev("window.__barDev.setTool('eraser')")
-        await h.ev("window.__barDev.annotSize.value = 32")
+        await h.ev("window.__barDev.setEraserSize(16)")
         await asyncio.sleep(0.2)
         await h.touch("touchStart", [(400, y, 12)])
         await h.touch("touchMove", [(400, y - 40, 12)])

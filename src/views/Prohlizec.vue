@@ -1835,7 +1835,14 @@
         </div>
         <div v-if="styleParts.size" class="ap-row ap-select-row">
           <span class="ap-op-label">{{ styleParts.sizeLabel }}</span>
-          <select class="ap-select" :value="annotSize" @change="annotSize = Number($event.target.value)">
+          <!-- GUMA MÁ VLASTNÍ ČÍSLO (poloměr v px), ne tloušťku pera: jinak se
+               „Poloměr 22" z panelu rovnal poloměru 11 a s tužkou se to nedalo
+               srovnat (Jan, prosinec 2026). Panel nabízí celou řadu 1–50,
+               koláč jen rozumné kroky — obojí ale znamená POLOMĚR. -->
+          <select v-if="tool === 'eraser'" class="ap-select" :value="eraserSize" @change="setEraserSize(Number($event.target.value))">
+            <option v-for="n in eraserSizes" :key="n" :value="n">{{ n }} px</option>
+          </select>
+          <select v-else class="ap-select" :value="annotSize" @change="annotSize = Number($event.target.value)">
             <option v-for="n in penSizes" :key="n" :value="n">{{ n }} px</option>
           </select>
         </div>
@@ -2442,6 +2449,21 @@ const PEN_SIZE_MAX = 50;
 const penSizes = Array.from({ length: PEN_SIZE_MAX }, (_, i) => i + 1);
 const annotColor = ref('#111111'); // aktuální barva pera
 const annotSize = ref(1);          // aktuální velikost pera (výchozí = nejmenší 1)
+// Guma má VLASTNÍ poloměr (v px) — nesdílí ho s tloušťkou pera, aby „Poloměr 22"
+// znamenalo opravdu 22 px a neměnilo se podle toho, jak silnou tužku zrovna
+// máš. Ukládá se zvlášť, aby volba přežila reload.
+const eraserSizes = Array.from({ length: 50 }, (_, i) => i + 1);   // panel: 1–50 px
+const ERASER_RADII = [2, 4, 6, 8, 11, 15, 20, 26];                  // koláč: rozumné kroky
+const eraserSize = ref(8);
+try {
+  const es = Number(localStorage.getItem('noty.eraserSize'));
+  if (Number.isFinite(es) && es >= 1 && es <= 50) eraserSize.value = Math.round(es);
+} catch (e) { /* nevadí */ }
+function setEraserSize(n) {
+  const v = Math.min(50, Math.max(1, Math.round(Number(n) || 1)));
+  eraserSize.value = v;
+  try { localStorage.setItem('noty.eraserSize', String(v)); } catch (e) { /* nevadí */ }
+}
 const annotOpacity = ref(100);     // aktuální opacity tahu v % (100 = plné krytí)
 const annotCollapsed = ref(false); // anotační panel sbalený (jen přepínač)
 const editingAnnotationId = ref(null); // id anotace (text/dynamika), jejíž text se právě edituje
@@ -5678,7 +5700,7 @@ onMounted(async () => {
     JUMP_MARK_SIZES, JUMP_MARK_SHAPES, setJumpMarkSize, selectJumpPart, jumpSel,
     jumpPartGeom, jumpSelOnPage, nextPage, prevPage, tool, controlMode,
     annotSize, annotColor, eraseStrokeOnSeg, applyErase, history, redoStack, pushHistory, undoAnnot, redoAnnot,
-    saveAnnotations, dropDanglingStrokeDots };
+    saveAnnotations, dropDanglingStrokeDots, eraserSize, setEraserSize, ERASER_RADII };
   }
   await nextTick();
   loadPanelOffsets();   // panely tam, kam si je uživatel odtáhl
@@ -7470,9 +7492,22 @@ function gmParams(key, all = false) {
     }
     return params;
   }
-  if (key === 'eraser') return [
-    { key: 'size', label: 'Poloměr', items: [4, 8, 14, 22, 32, 48].map(n => ({ key: 'ew' + n, kind: 'text', text: String(n), label: 'Poloměr ' + n + ' px', tool: 'eraser', size: n, on: tool.value === 'eraser' && annotSize.value === n })) },
-  ];
+  if (key === 'eraser') {
+    // Vybraný je ten prstenec, který je poloměrem NEJBLÍŽ zvolenému číslu
+    // (v panelu jde zvolit i 7 px, což v koláči není) — jinak by po volbě
+    // z panelu nebyl v koláči zvýrazněný žádný a nešlo by poznat, co platí.
+    let nearest = 0;
+    for (let i = 1; i < ERASER_RADII.length; i++) {
+      if (Math.abs(ERASER_RADII[i] - eraserSize.value) < Math.abs(ERASER_RADII[nearest] - eraserSize.value)) nearest = i;
+    }
+    return [{
+      key: 'size', label: 'Poloměr',
+      items: ERASER_RADII.map((n, i) => ({
+        key: 'ew' + n, kind: 'text', text: String(n), label: 'Poloměr ' + n + ' px',
+        tool: 'eraser', radius: n, on: tool.value === 'eraser' && i === nearest,
+      })),
+    }];
+  }
   if (key === 'text') {
     const params = [
       { key: 'color', label: 'Barva', items: PEN_COLORS.map(c => ({ key: 'tc' + c, kind: 'color', color: c, tool: 'text', on: tool.value === 'text' && textColor.value === c })) },
@@ -7731,6 +7766,7 @@ function gmApplyOption(o) {
   if (o.tool) setTool(o.tool);
   if (o.color) annotColor.value = o.color;
   if (o.size != null) annotSize.value = o.size;
+  if (o.radius != null) setEraserSize(o.radius);
   if (o.mode) setHlMode(o.mode);
   if (o.hlSize != null) annotSize.value = o.hlSize;
   if (o.hlHeight != null) { hlRectHeight.value = o.hlHeight; saveHlRectHeight(); }
@@ -9014,7 +9050,8 @@ function onLayerDown(e) {
       id: crypto.randomUUID(), page: currentPage.value,
       tool: 'eraser', color: 'none',
       opacity: 1,
-      width: Math.max(4, annotSize.value),
+      // `width` je průměr (kreslí se jím kolečko kurzoru, poloměr = width / 2).
+      width: Math.max(2, eraserSize.value) * 2,
       points: [p],
     };
     _prev = p;
@@ -9317,7 +9354,7 @@ function onLayerMove(e) {
       for (let s = 0; s < n; s++) fine.push({ x: a.x + (b.x - a.x) * s / n, y: a.y + (b.y - a.y) * s / n });
     }
     fine.push(seg[seg.length - 1]);
-    const eraserR = Math.max(4, activeItem.value.width || 4) / 2; // poloměr
+    const eraserR = Math.max(2, activeItem.value.width || 4) / 2; // poloměr (width = průměr)
     applyErase(fine, eraserR);
     return;
   }
@@ -9467,7 +9504,7 @@ function onLayerUp(e) {
     _logEv('  up: guma');
     if ((it.points || []).length < 2) {
       const last = (it.points && it.points[it.points.length - 1]) || toLayerCoords(e);
-      applyErase([{ x: last.x, y: last.y }], Math.max(4, it.width || 4) / 2);
+      applyErase([{ x: last.x, y: last.y }], Math.max(2, it.width || 4) / 2);
     }
     activeItem.value = null;
     _activePointerId = null;
