@@ -132,7 +132,7 @@ async def scenario(h, chk, pdf, label):
         d and min(i['left'] for i in d['icons']) - d['panelLeft'] < 75,
         str(d and [(i['left'], d['panelLeft']) for i in d['icons']]))
 
-    # přiblížit na 120 % — ořez to musí srovnat na fit
+    # přiblížit na 120 % — ořez (rám) NESMÍ zahodit uživatelem nastavené měřítko
     await click_title(h, '.tb-btn', 'Zvětšení a posun')
     await asyncio.sleep(0.3)
     for _ in range(2):
@@ -152,11 +152,24 @@ async def scenario(h, chk, pdf, label):
     await asyncio.sleep(2.5)
     s = await h.ev(STATE)
     print('S RÁMEM:', s)
-    print('zoom po rámu:', await h.ev(
+    ztext = await h.ev(
         "[...document.querySelectorAll('.tb-btn')].find(x=>x.title==='Zvětšení a posun')"
-        ".textContent.trim()"))
+        ".textContent.trim()")
+    print('zoom po rámu:', ztext)
 
     chk(f'{label}: rám se zapnul', not s['vb'].startswith('0 0'), s['vb'])
+    # Nové pravidlo (Jan, Dec 2026): ořez jen centruje obsah, měřítko zůstává.
+    chk(f'{label}: rám nezahodil uživatelských 120 %', '120' in (ztext or ''), str(ztext))
+    # Geometrie se měří na výchozím 100 % (jinak je 120 % legitimně přes okraj).
+    await click_title(h, '.tb-btn', 'Zvětšení a posun')
+    await asyncio.sleep(0.3)
+    await h.ev("(()=>{const b=[...document.querySelectorAll('.zoom-panel button')]"
+               ".find(x=>(x.title||'').startsWith('Zpět na 100'));b&&b.click()})()")
+    await asyncio.sleep(0.8)
+    await click_title(h, '.tb-btn', 'Zvětšení a posun')
+    await asyncio.sleep(0.5)
+    s = await h.ev(STATE)
+    print('S RÁMEM (100 %):', s)
     chk(f'{label}: canvas není širší než čtecí plocha', s['cw'] <= s['vw'],
         f"canvas {s['cw']} vs viewer {s['vw']}")
     # Horní lišta je OVERLAY — canvas pod ni zajet MŮŽE (nesmí jen pod okraj).

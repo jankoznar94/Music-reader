@@ -4983,9 +4983,8 @@ async function toggleGlobalFrame() {
     pageViews.set(currentPage.value, rest);
     await dbSavePageView(rest);
   }
-  // Ořez je „stránka se vejde na displej“ — srovnat přiblížení a posun, aby
-  // obsah neutíkal doprava/dolů (Jan).
-  zoom.value = 1; panX.value = 0; panY.value = 0;
+  // Rám ani přepnutí nesmí zahodit uživatelovo měřítko/posun — ořez jen
+  // centruje obsah, zvětšení si každý řídí sám (a ukládá se spolu s rámem).
   cached.clear();
   preRendered.clear();
   renderPromises.clear();
@@ -5988,15 +5987,10 @@ async function applyPageView() {
   rot.value  = (pv && pv.rot  != null) ? pv.rot  : ((v && v.rot)  ? v.rot  : 0);
   panX.value = (pv && pv.panX != null) ? pv.panX : ((v && v.panX) ? v.panX : 0);
   panY.value = (pv && pv.panY != null) ? pv.panY : ((v && v.panY) ? v.panY : 0);
-  // Rám znamená „výřez se vejde na displej“. Uložený posun/přiblížení
-  // z dřívějška by výřez posunul dolů a doprava a spodek vystrčil z obrazovky
-  // (Jan: „celé posunuté dolů a doprava, část mimo obrazovku“). Když je rám
-  // aktivní, zoom i posun se proto nulují — jinak by spodek neměl prioritu.
-  if (preferredFrame(currentPage.value)) {
-    zoom.value = 1;
-    panX.value = 0;
-    panY.value = 0;
-  }
+  // Rám (ořez) je JEN centrování obsahu — měřítko a posun zůstávají uživateli.
+  // Dřív se tu při aktivním rámu zoom/posun vynulovaly, takže se kombinace
+  // „ořez + 95 %“ nikdy neuložila (uložilo se 1,0). Rám a zoom jsou dvě
+  // nezávislé věci a ukládají se spolu v `pview`.
   // Měřítko musí odpovídat právě nastavenému úhlu — uložená stránka na šířku
   // (nebo vrácení na 0°) se musí správně vejít, ne zdědit měřítko z jiné orientace.
   liveFit.value = fitTargetFor(rot.value);
