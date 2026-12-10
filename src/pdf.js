@@ -99,11 +99,16 @@ export async function renderPageRegion(song, pageNum, canvas, crop, outW, outH, 
   context.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
   // pdf.js skládá `transform` až za viewport transformaci → posun je
   // v CSS px výstupu (crop.x * s), ne v bodech.
-  await page.render({
+  // `opts.onTask` dostane RenderTask, aby šel render ZRUŠIT — při rychlém
+  // listování se tak neplýtvá prací na stránkách, které už nikdo neuvidí,
+  // a hlavně nezůstane běžet render do plátna, které se mezitím uvolnilo.
+  const task = page.render({
     canvasContext: context,
     viewport,
     transform: [1, 0, 0, 1, -crop.x * s, -crop.y * s],
-  }).promise;
+  });
+  if (typeof opts.onTask === 'function') { try { opts.onTask(task); } catch (e) { /* ignore */ } }
+  await task.promise;
   return { width: outW, height: outH };
 }
 

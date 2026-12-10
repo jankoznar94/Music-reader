@@ -4985,9 +4985,7 @@ async function toggleGlobalFrame() {
   }
   // Rám ani přepnutí nesmí zahodit uživatelovo měřítko/posun — ořez jen
   // centruje obsah, zvětšení si každý řídí sám (a ukládá se spolu s rámem).
-  cached.clear();
-  preRendered.clear();
-  renderPromises.clear();
+  resetPageCache();
   await renderCurrent();
   showToast(enable ? 'Rám: celá skladba oříznuta' : 'Rám: celá skladba');
 }
@@ -5295,11 +5293,7 @@ function nearestVisible(idx) {
 function hideCacheEntry(idx) {
   for (const k of [...cached.keys()]) {
     const page = Number(String(k).split('@')[0]);
-    if (page === idx) {
-      const c = cached.get(k);
-      if (c) { c.width = 0; c.height = 0; }
-      cached.delete(k); preRendered.delete(k); renderPromises.delete(k);
-    }
+    if (page === idx) dropPageCanvas(k);
   }
   clearCanvas();
 }
@@ -5596,11 +5590,16 @@ const pageItems = computed(() => annotations.value.items.filter(i =>
 const currentJumps = computed(() => jumps.value.filter(j => j.fromPage === currentPage.value));
 
 // Cache přednačtených stránek (canvasy) pro rychlé listování
-const cached = reactive(new Map());      // pageIdx -> canvas
-const preRendered = reactive(new Set()); // pageIdx, které jsou hotové
-const renderPromises = new Map();        // pageIdx -> Promise (probíhající render)
+const cached = reactive(new Map());      // key -> canvas
+// key -> { canvas, w, h }: ne jen „hotovo", ale i KTERÝ canvas a v jakém
+// rozlišení. Bez identity canvasu se po vyhození z cache hlásila hotová
+// stránka, jejíž bitmapa už byla uvolněná → prázdná (bílá) stránka.
+const preRendered = new Map();
+const renderPromises = new Map();        // key -> Promise (probíhající render)
+const renderTasks = new Map();           // key -> pdf.js RenderTask (pro zrušení)
 const docMap = new Map();                 // songId -> offscreen doc cache (od pdf.js)
 let renderToken = 0;                      // generační token: zruší zastaralé rendery při rychlém listování
+let prefetchToken = 0;                    // stejné pro přednačítání sousedů
 
 const songName = computed(() => song.name || song.fileName || '');
 
@@ -6030,9 +6029,7 @@ async function savePageViewAsDefault() {
 // Pomocná cesta po jakékoli změně preferencí: zahodit cache (mění se rám,
 // zoom i rozměry) a překreslit podle nového stavu.
 async function afterPrefsChange(msg) {
-  cached.clear();
-  preRendered.clear();
-  renderPromises.clear();
+  resetPageCache();
   await applyPageView();
   updatePageViewFlag();
   await renderCurrent();
@@ -6362,21 +6359,28 @@ async function renderCurrent() {
   // Render vždy do offscreen canvasu, pak zkopírovat na viditelný.
   // Dva souběžné rendery tak nikdy nepíšou do stejného canvasu.
   const cacheKey = keyFor(page);
-  const off = getOrCreateCacheCanvas(cacheKey, geo.w, geo.h);
-  if (!preRendered.has(cacheKey)) {
-    const pending = renderPromises.get(cacheKey);
-    if (pending) {
-      await pending;
-      if (myToken !== renderToken) return;
-    } else {
-      const p = renderPageRegion(song, page + 1, off, geo.cropPt, geo.w, geo.h).then(() => {
-        preRendered.add(cacheKey);
-        renderPromises.delete(cacheKey);
-      });
-      renderPromises.set(cacheKey, p);
-      await p;
-      if (myToken !== renderToken) return;
+  const songId = song.id;
+  let off = null;
+  try {
+    off = await ensurePageRendered(cacheKey, page, geo);
+  } catch (e) {
+    // Selhání pdf.js (zahlcený worker, render zrušený při vyhazování z cache)
+    // nesmí nechat stránku bílou: zahodit plátno a zkusit to jednou znovu.
+    if (song.id !== songId) return;   // mezitím se přešlo na jinou skladbu
+    console.warn('render stránky ' + (page + 1) + ' selhal, zkouším znovu', e);
+    dropPageCanvas(cacheKey);
+    try {
+      off = await ensurePageRendered(cacheKey, page, geo);
+    } catch (e2) {
+      console.warn('render stránky ' + (page + 1) + ' selhal i na druhý pokus', e2);
+      off = null;
     }
+  }
+  if (myToken !== renderToken) return; // mezitím se listovalo dál
+  if (!off) {
+    // Ať to Jan nepovažuje za mrznutí: další klepnutí na stránku to zkusí znovu.
+    if (page === currentPage.value) showToast('Stránka se nevykreslila – klepni na ni znovu');
+    return;
   }
   // Zkopírovat offscreen canvas na viditelný (scalovaně podle dpr)
   const ctx = canvasEl.value.getContext('2d');
@@ -6395,29 +6399,86 @@ async function renderCurrent() {
 async function prefetchSiblings(center) {
   const doc = song.data;
   if (!doc) return;
+  const myToken = ++prefetchToken;
   for (const i of [center - 1, center + 1, center - 2, center + 2]) {
+    if (myToken !== prefetchToken) return;   // listovalo se dál → tohle už nemá smysl
     if (i < 0 || i >= rawPageCount.value) continue;
     const key = keyFor(i);
-    if (preRendered.has(key)) continue;
-    if (renderPromises.has(key)) continue; // už probíhá
-    // Cache canvas musí mít rozměry TÉ stránky (jiný poměr stran → při kopírování by se natáhlo/ořízlo)
+    // Nezahltit pdf.js worker: víc než dva rendery naráz na tabletu jen
+    // zpomalí ten, na který se čeká (aktuální stránku).
+    if (renderPromises.size >= 2) return;
+    if (preRendered.has(key) || renderPromises.has(key)) continue;
+    // VŠECHNY awaity musí být PŘED rozhodnutím „renderuj" — jinak se sem
+    // během čekání na rozměry/ořez vklíní druhé přednačtení a obě si vezmou
+    // stejný canvas (pdf.js pak hlásí „Cannot use the same canvas during
+    // multiple render() operations" a promise zůstane v mapě navždy).
     const dim = await getPageWidthHeight(song, i + 1);
     const ref = pageReference(dim);
     const frac = await getPageCrop(i);
+    if (myToken !== prefetchToken) return;
     const framed = preferredFrame(i) && !(frac.x <= 0.001 && frac.y <= 0.001 && frac.w >= 0.999 && frac.h >= 0.999);
     const usedFrac = framed ? frac : { x: 0, y: 0, w: 1, h: 1 };
     // Oříznutá stránka nedostane plnou šířku: 15 px rezervy z každé strany,
-  // aby osnovy nebyly nalepené na hraně displeje (Jan).
-  const geo = pageGeometry(dim, usedFrac, ref, availW,
-                          framed ? framedHeight() : 0);
-    const off = getOrCreateCacheCanvas(key, geo.w, geo.h);
-    const p = renderPageRegion(song, i + 1, off, geo.cropPt, geo.w, geo.h).then(() => {
-      preRendered.add(key);
-      renderPromises.delete(key);
+    // aby osnovy nebyly nalepené na hraně displeje (Jan).
+    const geo = pageGeometry(dim, usedFrac, ref, availW,
+                             framed ? framedHeight() : 0);
+    ensurePageRendered(key, i, geo).catch((e) => {
+      console.warn('přednačtení stránky ' + (i + 1) + ' selhalo', e);
     });
-    renderPromises.set(key, p);
   }
 }
+
+// --- JEDINÉ místo, kde se stránka vykresluje do cache ---------------------
+// Dřív si `renderCurrent` i `prefetchSiblings` skládaly promise samy a nikdo
+// ji neuklízel při chybě. Odmítnutá promise pak zůstala v `renderPromises`
+// NAVŽDY: každé další vykreslení té stránky na ni čekalo a spadlo → stránka
+// bila bílá až do opuštění díla (Jan, prosinec 2026: „pomůže jen úplně vyjet
+// z díla a najet zpět"). Tady se promise uklidí vždy a „hotovo" se zapíše jen
+// k canvasu, který opravdu existuje a má správné rozlišení.
+function ensurePageRendered(key, pageIdx, geo) {
+  const w = Math.max(1, Math.round(geo.w));
+  const h = Math.max(1, Math.round(geo.h));
+  let myTask = null;
+  const off = getOrCreateCacheCanvas(key, w, h);
+  const done = preRendered.get(key);
+  if (done && done.canvas === off && done.w === w && done.h === h) return Promise.resolve(off);
+  const pending = renderPromises.get(key);
+  if (pending && pending.pw === w && pending.ph === h) return pending.then(() => off);
+  // ⚠️ Žádné `await` mezi testem výš a `renderPromises.set()` níž.
+  const p = renderPageRegion(song, pageIdx + 1, off, geo.cropPt, w, h, {
+    onTask: (task) => { myTask = task; if (renderPromises.get(key) === p) renderTasks.set(key, task); },
+  }).then(() => {
+    // Stránka se mohla mezitím vyhodit z cache — pak se výsledek zahodí.
+    if (cached.get(key) === off) preRendered.set(key, { canvas: off, w, h });
+    return off;
+  }).finally(() => {
+    if (renderPromises.get(key) === p) renderPromises.delete(key);
+    if (myTask && renderTasks.get(key) === myTask) renderTasks.delete(key);
+  });
+  p.pw = w; p.ph = h;
+  renderPromises.set(key, p);
+  return p;
+}
+
+// Zahodit jednu stránku z cache i s bitmapou (a zrušit běžící render).
+function dropPageCanvas(key) {
+  const task = renderTasks.get(key);
+  if (task) { try { task.cancel(); } catch (e) { /* už doběhl */ } }
+  renderTasks.delete(key);
+  renderPromises.delete(key);
+  preRendered.delete(key);
+  const c = cached.get(key);
+  if (c) { c.width = 0; c.height = 0; cached.delete(key); }
+}
+
+// Vyhodit VŠECHNO (změna preferencí, jiná skladba). Běžící rendery se ruší,
+// jinak by po vyčištění dorazily do mapy „hotovo" pro neexistující canvas.
+function resetPageCache() {
+  for (const k of [...cached.keys()]) dropPageCanvas(k);
+  for (const k of [...renderTasks.keys()]) dropPageCanvas(k);
+  cached.clear(); preRendered.clear(); renderPromises.clear(); renderTasks.clear();
+}
+
 // Klíč cache = jen stránka. Rotace do klíče NEPATŘÍ — bitmapa je vždy neotočená,
 // takže otočení stránky nesmí invalidovat cache (dřív se tu klíčovalo `page@deg`,
 // což při každé změně úhlu vyhodilo celou cache a přinutilo překreslit PDF).
@@ -6448,13 +6509,9 @@ function evictCache(center) {
   }
   for (const k of [...cached.keys()]) {
     const page = Number(String(k).split('@')[0]);   // klíč je jen číslo stránky
-    if (!keep.has(page)) {
-      const c = cached.get(k);
-      if (c) { c.width = 0; c.height = 0; }   // uvolnit bitmapu hned, ne až s GC
-      cached.delete(k);
-      preRendered.delete(k);
-      renderPromises.delete(k);
-    }
+    // Rozpracovaný render NEVYHAZUJ: pdf.js by kreslil do plátna, které jsme
+    // právě zmenšili na 0, a jeho promise by spadla. Dožene to příští evikce.
+    if (!keep.has(page) && !renderPromises.has(k)) dropPageCanvas(k);
   }
 }
 
@@ -6675,7 +6732,7 @@ async function switchSong(idx, toEnd) {
   for (const pv of pvsNew) if (pv && pv.page != null) pageViews.set(pv.page, pv);
   await applySongView();
   // vyčistit cache a anotace
-  cached.clear(); preRendered.clear(); renderPromises.clear();
+  resetPageCache();
   thumbs.clear(); thumbPromises.clear(); sliderOpen.value = false; disconnectThumbObserver();
   if (thumbDebounce) { clearTimeout(thumbDebounce); thumbDebounce = null; }
   thumbQueue = [];
@@ -9169,6 +9226,27 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
       || (Date.now() - _lastPenAt < PEN_GUARD_MS)
       || (Date.now() - _lastTouchStrokeAt < PEN_GUARD_MS),
   });
+  // Stav cache stránek — sonda potřebuje vidět, jestli po listování nezůstala
+  // v `preRendered` stránka bez platné bitmapy (přesně to dělalo bílou stránku).
+  window.__pageCacheDbg = () => {
+    const pages = {};
+    for (const [k, v] of cached) {
+      const rec = preRendered.get(k);
+      pages[k] = {
+        w: v.width, h: v.height,
+        ready: !!(rec && rec.canvas === v && rec.w === Math.round(v.width / (window.devicePixelRatio || 1))),
+        pending: renderPromises.has(k),
+        task: renderTasks.has(k),
+      };
+    }
+    return {
+      page: currentPage.value,
+      sizes: pages,
+      pending: [...renderPromises.keys()],
+      tasks: [...renderTasks.keys()],
+      preRenderedKeys: [...preRendered.keys()],
+    };
+  };
 }
 let _eraserHistoryPushed = false; // aby guma uložila history jen jednou za tah
 
