@@ -4861,6 +4861,24 @@ const barHidden = ref(localStorage.getItem('topbarHidden') !== '0');
 // Rezervovaná výška nad stránkou: celá lišta, nebo jen malý odstup od notche
 // (safe-area řeší horní lišta, když je vidět).
 const barPad = computed(() => (barHidden.value ? 10 : (topBarH.value || 0)));
+// Stavová lišta OS: v čtečce musí být BÍLÁ, protože bílé plátno pod notami
+// pokračuje až do horního okraje displeje (Jan: „podklad pod notami by měl být
+// vždy zcela bílý, jak kdyby to bylo nekonečné plátno“). Tmavá stavová lišta
+// nad bílým plátnem dělala nahoře černý proužek. V knihovně (tmavý seznam)
+// zůstává lišta tmavá, proto se barva přepíná při vstupu a odchodu z čtečky —
+// Chrome ji bere z <meta name="theme-color">.
+const TC_CTECKA = '#ffffff';
+const TC_KNIHOVNA = '#1c1917';
+function nastavBarvuListy(barva) {
+  let m = document.head.querySelector('meta[name="theme-color"]');
+  if (!m) {
+    m = document.createElement('meta');
+    m.setAttribute('name', 'theme-color');
+    document.head.appendChild(m);
+  }
+  m.setAttribute('content', barva);
+}
+
 // Panel zvětšení (z tlačítka s procenty v liště) — z lišty zmizela 4 samostatná
 // tlačítka zoomu, která zabírala skoro polovinu šířky a nutila zbytek na 35 px.
 // Od Sep 2026 je to nabídka ZVĚTŠENÍ A POSUNU: rotace má vlastní tlačítko
@@ -5703,6 +5721,8 @@ function pathD(it) {
 
 // --- Načtení ---
 onMounted(async () => {
+  // Bílá stavová lišta — plátno pod notami pokračuje až do horního okraje.
+  nastavBarvuListy(TC_CTECKA);
   // Pozici pro návrat po aktualizaci si přečti HNED na začátku — níž se čeká
   // na PDF a každá změna aktuální stránky by `noty.lastPos` přepsala dřív, než
   // se stihne obnovit (Jan, 27. 11. 2026: „vrací se vždy na první stránku“).
@@ -5887,6 +5907,8 @@ watch(currentPage, () => {
 });
 
 onUnmounted(() => {
+  // Zpět do knihovny = tmavá stavová lišta (čtečka měla bílou).
+  nastavBarvuListy(TC_KNIHOVNA);
   panelDragEnd();          // nedokončené tažení panelu nesmí nechat viset listenery
   uninstallBackGuard();
   window.removeEventListener('resize', onResize);
@@ -12168,7 +12190,9 @@ async function deleteBookmark(b) {
   flex: 1; position: relative; overflow: hidden;
   height: 100dvh; /* přesně výška obrazovky → overlay kotvy (lišta nahoře, záložky dole) kotví proti viewportu */
   min-height: 0;
-  background: var(--bg); display: flex; flex-direction: column;
+  /* Bílé pozadí: čtecí plocha je jedno nekonečné bílé plátno, nad nímž už
+     nesmí nikde prosvítat tmavý podklad (Jan: tmavý proužek nad notami). */
+  background: #fff; display: flex; flex-direction: column;
   /* touch-action: none — VŠECHNA gesta si bere naše JS obsluha.
      Tohle je jediná spolehlivá obrana proti SYSTÉMOVÉMU GESTU ZPĚT: s 'pan-x pan-y'
      si Chrome horizontální swipe vyložil jako "panování" a když nebylo kam
@@ -12198,9 +12222,9 @@ async function deleteBookmark(b) {
      a tlačítka zůstala malá bez ohledu na šířku displeje. */
   --tb: clamp(34px, 10vw, 48px);
   /* Lehká průhlednost + jemný rozostření pozadí — noty pod lištou neprosvítají rušivě */
-  background: rgba(38, 34, 32, 0.78);
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
+  /* Plná barva místo poloprůhledné: lišta teď leží na bílém plátně, takže by
+     přes ni bílá prosvítala a lišta by zbělala. Odstín zůstává stejný jako dřív. */
+  background: #262220;
   border-bottom: 1px solid var(--border);
   /* Když je displej úzký (telefon na výšku), méně důležité prvky se odsunou
      do strany — scrollbar skrytý, ať lišta zůstane čistá. */
@@ -12540,7 +12564,10 @@ async function deleteBookmark(b) {
    by je odstranit (Jan). Proto z-index: 0 a .stage dostává z-index: 1. */
 .sheet-backdrop {
   position: fixed; left: 0; right: 0; bottom: 0;
-  top: var(--topbar-h, 96px);
+  /* Od samého horního okraje displeje: dřív začínalo až pod lištou
+     (top: var(--topbar-h)), takže při skryté liště zůstal nahoře 10px tmavý
+     proužek, který Jan viděl jako „černý pruh pod lištou“. */
+  top: 0;
   background: #fff;
   pointer-events: none;
   z-index: 0;
