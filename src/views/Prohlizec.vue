@@ -550,7 +550,7 @@
         @pointerleave.prevent="onLayerUp"
       >
         <!-- Překreslené anotace aktuální stránky -->
-        <g v-for="it in pageItems" :key="it.id" :data-id="it.id">
+        <g v-for="it in pageItems" :key="it.id" :data-id="it.id" :transform="warpTransform(it)">
           <!-- Vykreslit tah (tužka / zvýraznění) -->
           <path
             v-if="isStroke(it)"
@@ -656,7 +656,7 @@
         </g>
         <!-- Aktivní prvek -->
         <!-- Aktivní tah / klín / umístění textu -->
-        <g v-if="activeItem">
+        <g v-if="activeItem" :transform="warpTransform(activeItem)">
           <path
             v-if="isStroke(activeItem)"
             :d="pathD(activeItem)"
@@ -711,7 +711,7 @@
         </g>
 
         <!-- Live preview při sběru bodů zobáčku — kam uživatel klikl, než se klín vykreslí -->
-        <g v-if="wedgePoints.length" class="wedge-preview">
+        <g v-if="wedgePoints.length" class="wedge-preview" :transform="warpTransform(wedgePoints[0])">
           <line
             v-if="wedgePoints.length >= 2"
             :x1="wedgePoints[0].x" :y1="wedgePoints[0].y"
@@ -734,7 +734,7 @@
         <!-- Umisťování tlačítka skoku: náhled TAŽENÉHO obdélníku (rectangle
              select). Táhne se z rohu do rohu — tlačítko pak má přesně ty
              rozměry, které uživatel vidí. -->
-        <g v-if="jumpPlaceMode && jumpDragRect" class="wedge-preview">
+        <g v-if="jumpPlaceMode && jumpDragRect" class="wedge-preview" :transform="warpTransform(jumpDragRect)">
           <rect
             :x="jumpDragRect.x" :y="jumpDragRect.y"
             :width="jumpDragRect.w" :height="jumpDragRect.h"
@@ -744,7 +744,7 @@
         </g>
 
         <!-- Náhled označení taktu/systému při číslování taktů (tažení myší/perem) -->
-        <g v-if="barDragRect" class="wedge-preview">
+        <g v-if="barDragRect" class="wedge-preview" :transform="warpTransform(barDragRect)">
           <rect
             :x="barDragRect.x" :y="barDragRect.y"
             :width="barDragRect.width" :height="barDragRect.height"
@@ -756,7 +756,7 @@
              na skok na konkrétní takt, tak by se mohl daný takt nějak výrazně
              označit, aby uživatel takt hned viděl“). Plochý rámeček + jemné
              podbarvení přes takt, sám zmizí po 4 s; žádná animace ani glow. -->
-        <g v-if="barJumpMark && barJumpMark.page === currentPage" class="bar-jump-mark">
+        <g v-if="barJumpMark && barJumpMark.page === currentPage" class="bar-jump-mark" :transform="warpTransform(barJumpMark)">
           <rect
             :x="barJumpMark.x - 4" :y="barJumpMark.y - 20"
             :width="barJumpMark.w + 8" :height="barJumpMark.h + 26"
@@ -768,7 +768,7 @@
 
         <!-- Náhled dočíslování systému: čárkované čáry + čísla, kam padnou.
              Nic z toho ještě není uložené — uživatel to potvrdí nebo zruší. -->
-        <g v-if="barFillPreview && barFillPreview.page === currentPage" class="barfill-preview">
+        <g v-if="barFillPreview && barFillPreview.page === currentPage" class="barfill-preview" :transform="warpTransform(barFillPreview.items && barFillPreview.items[0])">
           <line v-for="(it, i) in barFillPreview.items" :key="'bl' + i"
                 :x1="it.x" :y1="it.y1 != null ? it.y1 : it.y - 26" :x2="it.x" :y2="it.y2 != null ? it.y2 : it.y + 120"
                 stroke="#0b6bff" stroke-width="2.5" stroke-dasharray="7 4" />
@@ -779,7 +779,7 @@
         </g>
 
         <!-- Live preview bodů zvýrazňovače — kam uživatel klikl + náhled boxu -->
-        <g v-if="tool === 'highlighter' && hlPoints.length" class="wedge-preview">
+        <g v-if="tool === 'highlighter' && hlPoints.length" class="wedge-preview" :transform="warpTransform(hlPoints[0])">
           <path
             v-if="hlPreviewD"
             :d="hlPreviewD"
@@ -813,7 +813,7 @@
              podbarvení + rámeček kolem čísla, stejná modrá jako náhled
              dočíslování, aby to drželo jedno vizuální pravidlo. -->
         <g v-if="annotMode && barnumMode && editingAnnot && editingAnnot.barNum && selectedBox"
-           class="barnum-selected">
+           class="barnum-selected" :transform="warpTransform(selectedBox)">
           <rect :x="selectedBox.x - 4" :y="selectedBox.y - 4"
                 :width="selectedBox.w + 8" :height="selectedBox.h + 8"
                 rx="5" fill="#0b6bff" opacity="0.16" />
@@ -826,7 +826,7 @@
              Podmínka drží i tool === 'edit' a annotMode: rámeček smí existovat JEN
              v nástroji Ruka a jen když je anotační režim zapnutý. I kdyby někde
              zůstal viset editingId, rámeček se nevykreslí. -->
-        <g v-if="annotMode && tool === 'edit' && editingAnnot && (hlSelPath || selectedBox)" class="annot-selected">
+        <g v-if="annotMode && tool === 'edit' && editingAnnot && (hlSelPath || selectedBox)" class="annot-selected" :transform="warpTransform(editingAnnot)">
           <!-- Zvýrazňovač: rám jde po JEHO hranách (i když je pás pootočený) -->
           <path v-if="hlSelPath" :d="hlSelPath"
                 fill="none" stroke="var(--accent,#d8a657)" stroke-width="1.5"
@@ -2268,6 +2268,7 @@ import { detectBarlines, detectPageSystems } from '../barLines.js';
 import { detectMultiRests } from '../multiRest.js';
 
 import { analyzeContent } from '../contentBounds.js';
+import { planStretch } from '../pageStretch.js';
 // share.js (pdf-lib + zip) se načítá až při exportu — jinak by ~0,5 MB
 // leželo v hlavním bundlu a zpomalovalo start čtečky.
 
@@ -4966,8 +4967,65 @@ const cssH = ref(1100);
 const refW = ref(800);
 const refH = ref(1100);
 const cropBox = ref({ x: 0, y: 0, w: 800, h: 1100 });
+// Plán vertikálního roztahování AKTUÁLNÍ stránky (viz `pageStretch.js`).
+// `null` = stránka se neroztahuje (plná stránka, nebo není co vyplnit).
+const stretchPlan = ref(null);
+// O kolik jednotek vrstvy je výřez vyšší, než `cropBox.h` — anotační vrstva
+// musí být o tolik delší, jinak by se poznámky v roztažených místech ztratily.
+const stretchExtraU = computed(() => {
+  const p = stretchPlan.value;
+  return p ? Math.max(0, p.totalH - cropBox.value.h) : 0;
+});
 const viewBoxStr = computed(() =>
-  `${cropBox.value.x} ${cropBox.value.y} ${cropBox.value.w} ${cropBox.value.h}`);
+  `${cropBox.value.x} ${cropBox.value.y} ${cropBox.value.w} ${cropBox.value.h + stretchExtraU.value}`);
+// Posun anotace v roztaženém místě: prvek se kreslí o `dyFor(y)` níž, aby
+// zůstal na svém systému. Uvnitř jednoho prvku jde o ČISTÝ POSUN (nota i její
+// tečka/účko se hýbou spolu), proto stačí translate na kořenový <g>.
+function itemRefY(it) {
+  if (!it) return null;
+  if (it.y != null) return Number(it.y);
+  const ys = [it.y1, it.y2, it.y3].filter((v) => v != null).map(Number);
+  if (ys.length) return (Math.min(...ys) + Math.max(...ys)) / 2;
+  const pts = it.points || it.poly || (it.pts && it.pts.length ? it.pts : null);
+  if (pts && pts.length) {
+    const py = pts.map((p) => Number(p.y)).filter((v) => Number.isFinite(v));
+    if (py.length) return (Math.min(...py) + Math.max(...py)) / 2;
+  }
+  return null;
+}
+function warpTransform(it) {
+  const p = stretchPlan.value;
+  if (!p) return undefined;
+  const y = itemRefY(it);
+  if (y == null || !Number.isFinite(y)) return undefined;
+  const dy = p.dyFor(y);
+  return Math.abs(dy) > 0.05 ? `translate(0 ${dy.toFixed(2)})` : undefined;
+}
+// Posun v CSS px pro HTML overlay položený nad notami (tlačítka skoků, čísla
+// taktů). Vstupy jsou v souřadnicích vrstvy, výstup je hotová hodnota pro `top`.
+function stretchDyPx(yLayer) {
+  const p = stretchPlan.value;
+  if (!p) return '0px';
+  const s = cssW.value / (cropBox.value.w || 1);
+  return (p.dyFor(yLayer) * s).toFixed(1) + 'px';
+}
+// Nejsvětlejší barva v jednom řádku renderu = barva papíru. Mezery mezi systémy
+// jsou podle detekce BEZ inkoustu, takže se trefí i u nažloutlého skenu
+// (bílý pruh mezi dvěma krémovými systémy by byl vidět jako šev).
+function paperColorAt(off, yDev) {
+  try {
+    const c2 = off.getContext('2d');
+    const y = Math.max(0, Math.min(off.height - 1, Math.round(yDev)));
+    const d = c2.getImageData(0, y, off.width, 1).data;
+    let best = null, bestL = -1;
+    for (let i = 0; i < d.length; i += 4) {
+      if (!d[i + 3]) continue;
+      const l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      if (l > bestL) { bestL = l; best = [d[i], d[i + 1], d[i + 2]]; }
+    }
+    return best ? `rgb(${best[0]},${best[1]},${best[2]})` : '#fff';
+  } catch (e) { return '#fff'; }
+}
 // Rám (ořez okrajů) je GLOBÁLNÍ volba celé skladby (Jan: „ořez by měl být
 // globální, ne jen pro danou stránku“), ukládá se na skladbu jako `frame`.
 // Priorita zobrazení je: preference STRÁNKY → preference CELÉ SKLADBY → rám.
@@ -5025,9 +5083,16 @@ function preferredFrame(page) {
 // Detekce obsahu běží nad malým náhledem stránky (rychlost ~30 ms) a výsledek
 // se drží v paměti pro každou stránku. Selhání = celá stránka (nic neořezat).
 const ANALYZE_W = 560;
+const NO_CROP = { x: 0, y: 0, w: 1, h: 1 };
 async function getPageCrop(pageIdx) {
+  const info = await getPageInfo(pageIdx);
+  return info.frac;
+}
+// Totéž, ale i s prázdnými mezerami mezi systémy (`staff.gaps`) — z nich se
+// počítá vertikální roztahování stránky (viz `pageStretch.js`).
+async function getPageInfo(pageIdx) {
   // Analýza má smysl jen pro stránky, které si rám přejí (uložený příznak).
-  if (!preferredFrame(pageIdx)) return { x: 0, y: 0, w: 1, h: 1 };
+  if (!preferredFrame(pageIdx)) return { frac: NO_CROP, gaps: [] };
   const key = `${song.id}:${pageIdx}`;
   if (cropCache.has(key)) return cropCache.get(key);
   const job = (async () => {
@@ -5051,10 +5116,11 @@ async function getPageCrop(pageIdx) {
       const res = analyzeContent(data, w, h);
       window.__crops = window.__crops || {};
       window.__crops[key] = { crop: res.crop, staff: res.staff, ink: res.ink };
-      return res.ok ? res.crop : { x: 0, y: 0, w: 1, h: 1 };
+      if (!res.ok) return { frac: NO_CROP, gaps: [] };
+      return { frac: res.crop, gaps: (res.staff && res.staff.gaps) || [] };
     } catch (e) {
       console.warn('[auto-ram] detekce selhala', e);
-      return { x: 0, y: 0, w: 1, h: 1 };
+      return { frac: NO_CROP, gaps: [] };
     }
   })();
   cropCache.set(key, job);
@@ -5515,7 +5581,7 @@ function jumpMarkStyle(m) {
   const color = (m && m.color) || jumpColor.value || JUMP_COLORS[0];
   const st = {
     left: (m.x - cropBox.value.x) * s - w / 2 + 'px',
-    top: (m.y - cropBox.value.y) * s - h / 2 + 'px',
+    top: stretchDyPx(m.y) + (m.y - cropBox.value.y) * s - h / 2 + 'px',
     width: w + 'px', height: h + 'px',
     borderColor: color,
     borderRadius: '4px',
@@ -5731,7 +5797,7 @@ onMounted(async () => {
   // DIAG (jen dev): zvenčí se dostat k renderu stránky a detekci čar, aby šla
   // změřit skutečná geometrie skenu bez hádání. V produkci se nepřidává.
   if (import.meta.env.DEV) {
-    window.__barDev = { renderPageRegion, getPageWidthHeight, detectBarlines, detectPageSystems, song, currentPage, layerScale, annotations, barFillPreview, commitBarFill, fillPageAt, fillSystemAt, barStep, barNext, barLast, barLift, barNumsHidden, barGoValue, pageItems, toast, goToTypedBar, barIndex, barSelArmed, barInsertArmed, barnumMode, annotMode, toggleBarnum, editingId, barFillPageBusy, runBarFillPage, marks, mkPickMode, mkPanelOpen, mkVisible, toggleMarkVisible, openMarks, startMarkPick, mkLabel, mkInsertAt, saveMark, goToTypedMark, mkJumpValue, findMarkTarget, barJumpMark, gotoPage, jumps, jumpMode, jumpStart, jumpEnd, jumpLabel, jumpColor, jumpSize, jumpPlace, jumpPlaceMode, jumpPlacePoints, jumpToMark, jumpTargetMode, jumpEditId, jumpFlash, toggleJumpMode, saveJump, goJump, editJump, startJumpTarget, commitJumpTarget, startJumpPlace, commitJumpPlace, shownTargetMarks, jumpBoxStyle, jumpStripStyle, JUMP_COLORS, jumpMarkStyle,
+    window.__barDev = { renderPageRegion, getPageWidthHeight, detectBarlines, detectPageSystems, song, currentPage, layerScale, annotations, stretchPlan, stretchExtraU, cropBox, cssW, cssH, planStretch, barFillPreview, commitBarFill, fillPageAt, fillSystemAt, barStep, barNext, barLast, barLift, barNumsHidden, barGoValue, pageItems, toast, goToTypedBar, barIndex, barSelArmed, barInsertArmed, barnumMode, annotMode, toggleBarnum, editingId, barFillPageBusy, runBarFillPage, marks, mkPickMode, mkPanelOpen, mkVisible, toggleMarkVisible, openMarks, startMarkPick, mkLabel, mkInsertAt, saveMark, goToTypedMark, mkJumpValue, findMarkTarget, barJumpMark, gotoPage, jumps, jumpMode, jumpStart, jumpEnd, jumpLabel, jumpColor, jumpSize, jumpPlace, jumpPlaceMode, jumpPlacePoints, jumpToMark, jumpTargetMode, jumpEditId, jumpFlash, toggleJumpMode, saveJump, goJump, editJump, startJumpTarget, commitJumpTarget, startJumpPlace, commitJumpPlace, shownTargetMarks, jumpBoxStyle, jumpStripStyle, JUMP_COLORS, jumpMarkStyle,
     stripMode, setStripMode, stripHasSwitch, mkActiveId, stripActiveId, goMark,
     setTool, hlMode, hlPoints, hlRectHeight, jumpDragRect,
     mkStripGroups, mkStripOpenKey, goStripGroup, mkStripManual, mkStripPickKey, mkStripCurrentKey,
@@ -6352,7 +6418,8 @@ async function renderCurrent() {
   const ref = pageReference(dim);
   refW.value = ref.w;
   refH.value = ref.h;
-  const frac = await getPageCrop(page);
+  const info = await getPageInfo(page);
+  const frac = info.frac;
   if (myToken !== renderToken) return;
   // Rám je aktivní jen když si ho přeje preference (uložené zobrazení má
   // přednost) nebo je zapnutý, A detekce našla skutečný výřez.
@@ -6366,13 +6433,26 @@ async function renderCurrent() {
   const geo = pageGeometry(dim, usedFrac, ref, availW,
                           framed ? framedHeight() : 0);
   cropBox.value = geo.box;
+  // --- VERTIKÁLNÍ ROZTAŽENÍ (Jan, prosinec 2026) --------------------------
+  // Oříznutá stránka je nízká, takže nahoře i dole zbývá dost místa. Noty
+  // zůstanou stejně vysoké a roste jen PRÁZDNÁ mezera mezi systémy — do té se
+  // nic nekreslí, takže se obsah jen poskládá o kus dál od sebe.
+  // Cíl: přesně výška čtecí plochy (nic nepřeteče, nic se nescrolluje).
+  const pxPerUnit = geo.box.w > 0 ? geo.w / geo.box.w : 1;
+  const gapsU = (info.gaps || []).map(([a, b]) => [a * ref.h, b * ref.h]);
+  const targetH = framed ? framedHeight() : 0;
+  const wantUnits = targetH > geo.h ? (targetH - geo.h) / pxPerUnit : 0;
+  const plan = planStretch(geo.box, gapsU, wantUnits);
+  stretchPlan.value = plan.totalH > geo.box.h + 0.5 ? plan : null;
+  const extraU = plan.totalH - geo.box.h;
+  const extraPx = extraU * pxPerUnit;
   // Výřez v BODECH PDF, který je právě na plátně — nezávislý zdroj pravdy pro
   // přepočet klepnutí v lupě (`_barMapCandidates`, kandidát „plátno“).
   _pageRender = { page, cropPt: { x: geo.cropPt.x, y: geo.cropPt.y, w: geo.cropPt.w, h: geo.cropPt.h } };
   // fitFor počítá měřítko bitmapy vůči těmhle rozměrům (referenční px).
   baseDims.value = { w: geo.box.w, h: geo.box.h };
   cssW.value = geo.w;
-  cssH.value = geo.h;
+  cssH.value = Math.round(geo.h + extraPx);
   // Měřítko po rotaci musí odpovídat právě zjištěnému rámu (fitScale se
   // opírá o `frameActive`).
   liveFit.value = fitTargetFor(rot.value);
@@ -6408,11 +6488,31 @@ async function renderCurrent() {
   const ctx = canvasEl.value.getContext('2d');
   const dpr = window.devicePixelRatio || 1;
   canvasEl.value.width = Math.round(geo.w * dpr);
-  canvasEl.value.height = Math.round(geo.h * dpr);
+  canvasEl.value.height = Math.round((geo.h + extraPx) * dpr);
   canvasEl.value.style.width = geo.w + 'px';
-  canvasEl.value.style.height = geo.h + 'px';
+  canvasEl.value.style.height = Math.round(geo.h + extraPx) + 'px';
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.drawImage(off, 0, 0, canvasEl.value.width, canvasEl.value.height);
+  ctx.clearRect(0, 0, canvasEl.value.width, canvasEl.value.height);
+  if (extraPx > 0.5) {
+    // Roztažené: pásma obsahu se jen POSOUVAJÍ (1:1, žádné přeškálování, takže
+    // noty zůstanou ostré a stejně vysoké), mezi nimi zůstane papír.
+    const gapSample = plan.cuts.length
+      ? ((plan.cuts[0].y0 + plan.cuts[0].y1) / 2 - geo.box.y) * pxPerUnit * dpr
+      : 2 * dpr;
+    ctx.fillStyle = paperColorAt(off, gapSample);
+    ctx.fillRect(0, 0, canvasEl.value.width, canvasEl.value.height);
+    const W = canvasEl.value.width;
+    const k = pxPerUnit * dpr;
+    for (const b of plan.bands) {
+      const sy = (b.y0 - geo.box.y) * k;
+      const sh = (b.y1 - b.y0) * k;
+      const dy = (plan.mapY(b.y0) - b.y0) * k;
+      ctx.drawImage(off, 0, Math.round(sy), W, Math.round(sh),
+                    0, Math.round(sy + dy), W, Math.round(sh));
+    }
+  } else {
+    ctx.drawImage(off, 0, 0, canvasEl.value.width, canvasEl.value.height);
+  }
   evictCache(page);          // držet jen okno kolem aktuální stránky
   prefetchSiblings(page);
 }
@@ -8528,10 +8628,18 @@ function toLayerCoords(e) {
   const clientY = e.touches ? e.touches[0].clientY : e.clientY;
   const svg = layerSvgEl.value;
   const ctm = svg.getScreenCTM();
+  // Roztažená stránka: obrazovka ukazuje POSUNUTÉ souřadnice, ale anotace se
+  // ukládají v původních (bez roztažení). Zpětný převod dělá `unmapY`, aby
+  // klepnutí sedlo na notu i po roztažení (a aby se nic neposouvalo při změně
+  // míry roztažení).
+  const unwarp = (y) => {
+    const p = stretchPlan.value;
+    return p ? p.unmapY(y) : y;
+  };
   if (ctm && typeof DOMPoint !== 'undefined') {
     const p = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
     _lastCoordPath = 'ctm';
-    return { x: p.x, y: p.y };
+    return { x: p.x, y: unwarp(p.y) };
   }
   // Záložní cesta (kdyby matice nebyla k dispozici) — bez rotace jako dřív.
   // ⚠️ Souřadnice vrstvy jsou v soustavě VIEWBOXu = cropBoxu, ne 0..w výřezu.
@@ -8547,7 +8655,7 @@ function toLayerCoords(e) {
   _lastCoordPath = 'ratio';
   return {
     x: cb.x + (clientX - rect.left) * scale,
-    y: cb.y + (clientY - rect.top) * scale,
+    y: unwarp(cb.y + (clientY - rect.top) * scale),
   };
 }
 
@@ -10055,7 +10163,7 @@ function jumpBoxStyle(j) {
   const fs = Math.max(10, Math.min(30, b.h * s * 0.42));
   return {
     left: (b.x - cropBox.value.x) * s + 'px',
-    top: (b.y - cropBox.value.y) * s + 'px',
+    top: stretchDyPx(b.y) + (b.y - cropBox.value.y) * s + 'px',
     width: b.w * s + 'px', height: b.h * s + 'px',
     background: bg, borderColor: bg, color: jumpTextOn(bg),
     fontSize: fs + 'px',

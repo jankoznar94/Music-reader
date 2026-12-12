@@ -534,6 +534,31 @@ export function analyzeContent(rgba, w, h) {
   y0 = Math.max(-0.012, y0);
   y1 = Math.min(1.012, y1);
 
+  // --- PRÁZDNÉ MEZERY mezi obsahem (vertikální roztahování) ---------------
+  // Roztahovat smí JEN skutečně prázdné řádky UVNITŘ výřezu — jinak by se od
+  // not odtrhl text, který k nim patří (název části, dynamika, text pod osnovou).
+  // Krajní mezery se nepočítají: ty drží okraj stránky (nahoře/dole vzduch).
+  // `staffOut.gaps` = [[y0, y1], …] v poměrech výšky stránky.
+  const gapMin = Math.max(3, Math.round((staves.spacing || 4) * 2));
+  const gy0 = Math.max(0, Math.round(y0 * h));
+  const gy1 = Math.min(h - 1, Math.round(y1 * h));
+  const gaps = [];
+  let runStart = -1;
+  for (let y = gy0; y <= gy1 + 1; y++) {
+    const hasInk = y <= gy1 && rowHasInk(y);
+    if (!hasInk) {
+      if (runStart < 0 && y <= gy1) runStart = y;
+      continue;
+    }
+    if (runStart >= 0) {
+      if (y - runStart >= gapMin && runStart > gy0 && y < gy1) {
+        gaps.push([runStart / h, y / h]);
+      }
+      runStart = -1;
+    }
+  }
+  staffOut.gaps = gaps;
+
   return {
     crop: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 },
     angle,
