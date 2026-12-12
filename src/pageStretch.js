@@ -20,9 +20,13 @@
  * @param {{x:number,y:number,w:number,h:number}} box výřez v jednotkách vrstvy
  * @param {Array<[number,number]>} gaps prázdné pásy (absolutní, jednotky vrstvy)
  * @param {number} extraUnits kolik jednotek chceme přidat
- * @param {number} maxGapFactor nejvíc, kolikanásobně smí mezera narůst
+ * @param {number} maxGapFactor pojistka, kolikanásobně smí mezera narůst.
+ *   Jan (prosinec 2026): „při maximálním roztažení zbývá hodně místa nahoře
+ *   i dole“ — strop 3,5× byl moc nízko, takže krátká stránka s málo mezerami
+ *   zůstala viset uprostřed. Roztažení má vždy VYPLNIT displej; mezera smí
+ *   narůst i mnohonásobně, jinak je funkce k ničemu.
  */
-export function planStretch(box, gaps, extraUnits, maxGapFactor = 3.5) {
+export function planStretch(box, gaps, extraUnits, maxGapFactor = 40) {
   const identity = {
     totalH: box.h, extra: 0, bands: [{ y0: box.y, y1: box.y + box.h }],
     mapY: (y) => y, unmapY: (Y) => Y, dyFor: () => 0, cuts: [],
@@ -32,7 +36,17 @@ export function planStretch(box, gaps, extraUnits, maxGapFactor = 3.5) {
   const gs = (gaps || [])
     .map(([a, b]) => [Math.max(top, Number(a)), Math.min(bot, Number(b))])
     .filter(([a, b]) => b - a > 0.5);
-  if (!gs.length) return identity;
+  // Stránka s JEDINÝM systémem nemá uvnitř co roztahovat — pak se místo přidá
+  // rovnoměrně nad a pod obsah (systém zůstane uprostřed displeje a ne viset
+  // v půlce s prázdnem nahoře i dole). Pořád jde jen o posun, noty se nemění.
+  if (!gs.length) {
+    const pad = extraUnits / 2;
+    return {
+      totalH: box.h + extraUnits, extra: extraUnits,
+      bands: [{ y0: top, y1: bot }], cuts: [], padTop: pad,
+      mapY: (y) => y + pad, unmapY: (Y) => Y - pad, dyFor: () => pad,
+    };
+  }
   const totalGap = gs.reduce((s, [a, b]) => s + (b - a), 0);
   if (!(totalGap > 0)) return identity;
   const factor = Math.min(1 + extraUnits / totalGap, maxGapFactor);
