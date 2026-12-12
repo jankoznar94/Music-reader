@@ -342,6 +342,21 @@
                 @click="toggleGlobalFrame" title="Oříznout okraje — celá skladba">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v15h15"/><path d="M3 6h15v15"/></svg>
         </button>
+        <!-- RUČNÍ ROZTAŽENÍ SYSTÉMŮ (jen s rámem): automatika vyplní displej
+             naplno, tady jde přitáhnout nebo zase přidat. Ploché ikony, stav
+             jen podle `disabled` — žádné hover efekty. -->
+        <button class="zp-btn prefs-icon" :class="{ on: stretchFactor < 0.999 }"
+                :disabled="!pageFramed || stretchFactor >= 0.999"
+                @click="stretchMore"
+                :title="'Roztáhnout systémy' + (pageFramed ? '' : ' (zapni ořez okrajů)')">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M8 6l4-3 4 3"/><path d="M8 18l4 3 4-3"/></svg>
+        </button>
+        <button class="zp-btn prefs-icon" :class="{ on: stretchFactor < 0.999 }"
+                :disabled="!pageFramed || stretchFactor <= 0.001"
+                @click="stretchLess" title="Stáhnout systémy k sobě">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M8 8l4 3 4-3"/><path d="M8 16l4-3 4 3"/></svg>
+        </button>
+        <span class="zp-sep" />
         <button class="zp-btn prefs-icon" @click="resetView"
                 title="Vycentrovat na uložené zobrazení">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
@@ -5032,6 +5047,28 @@ function paperColorAt(off, yDev) {
 // Díky tomu si stránka může ořez sama vypnout (uložené zobrazení má `frame: 0`),
 // ale dokud žádná preference není, platí globální přepínač rámu.
 const songFrame = ref(false);
+// RUČNÍ ROZTAŽENÍ (0 = původní rám, 1 = plná výplň displeje). Automatika
+// roztahuje na 1; uživatel může přitáhnout, když je mezer moc. Ukládá se na
+// skladbu jako `stretch` (přežije zavření appky i přepnutí skladby).
+const stretchFactor = ref(1);
+const STRETCH_STEP = 0.25;
+function setStretchFactor(v) {
+  const f = Math.max(0, Math.min(1, Math.round(v / STRETCH_STEP) * STRETCH_STEP));
+  if (Math.abs(f - stretchFactor.value) < 0.001) return;
+  stretchFactor.value = f;
+  persistStretch();
+  renderCurrent();
+}
+function stretchLess() { setStretchFactor(stretchFactor.value - STRETCH_STEP); }
+function stretchMore() { setStretchFactor(stretchFactor.value + STRETCH_STEP); }
+async function persistStretch() {
+  try {
+    const s = await dbGetSong(song.id);
+    if (!s) return;
+    s.stretch = stretchFactor.value;
+    await dbSaveSong(s);
+  } catch (e) { /* uložení preference nesmí rozbít čtení */ }
+}
 const cropCache = new Map();   // `${songId}:${pageIdx}` -> {x,y,w,h} v poměrech 0..1
 const pageFramed = ref(false); // je AKTUÁLNÍ stránka právě oříznutá?
 function clearCropCache() { cropCache.clear(); }
@@ -5224,6 +5261,7 @@ async function loadHiddenPages() {
   hiddenPages.value = Array.isArray(s?.hiddenPages) ? [...s.hiddenPages].sort((a, b) => a - b) : [];
   // Rám (ořez) je globální volba skladby — načte se s ní.
   songFrame.value = !!(s && s.frame === 1);
+  stretchFactor.value = Number.isFinite(s?.stretch) ? Math.max(0, Math.min(1, s.stretch)) : 1;
   pagesOffset.value = Number.isFinite(s?.pagesOffset) ? s.pagesOffset : 0;
   numberJumps.value = Array.isArray(s?.numberJumps)
     ? s.numberJumps
@@ -5797,7 +5835,7 @@ onMounted(async () => {
   // DIAG (jen dev): zvenčí se dostat k renderu stránky a detekci čar, aby šla
   // změřit skutečná geometrie skenu bez hádání. V produkci se nepřidává.
   if (import.meta.env.DEV) {
-    window.__barDev = { renderPageRegion, getPageWidthHeight, detectBarlines, detectPageSystems, song, currentPage, layerScale, annotations, stretchPlan, stretchExtraU, cropBox, cssW, cssH, planStretch, barFillPreview, commitBarFill, fillPageAt, fillSystemAt, barStep, barNext, barLast, barLift, barNumsHidden, barGoValue, pageItems, toast, goToTypedBar, barIndex, barSelArmed, barInsertArmed, barnumMode, annotMode, toggleBarnum, editingId, barFillPageBusy, runBarFillPage, marks, mkPickMode, mkPanelOpen, mkVisible, toggleMarkVisible, openMarks, startMarkPick, mkLabel, mkInsertAt, saveMark, goToTypedMark, mkJumpValue, findMarkTarget, barJumpMark, gotoPage, jumps, jumpMode, jumpStart, jumpEnd, jumpLabel, jumpColor, jumpSize, jumpPlace, jumpPlaceMode, jumpPlacePoints, jumpToMark, jumpTargetMode, jumpEditId, jumpFlash, toggleJumpMode, saveJump, goJump, editJump, startJumpTarget, commitJumpTarget, startJumpPlace, commitJumpPlace, shownTargetMarks, jumpBoxStyle, jumpStripStyle, JUMP_COLORS, jumpMarkStyle,
+    window.__barDev = { renderPageRegion, getPageWidthHeight, detectBarlines, detectPageSystems, song, currentPage, layerScale, annotations, stretchPlan, stretchExtraU, cropBox, cssW, cssH, planStretch, stretchFactor, setStretchFactor, stretchLess, stretchMore, barFillPreview, commitBarFill, fillPageAt, fillSystemAt, barStep, barNext, barLast, barLift, barNumsHidden, barGoValue, pageItems, toast, goToTypedBar, barIndex, barSelArmed, barInsertArmed, barnumMode, annotMode, toggleBarnum, editingId, barFillPageBusy, runBarFillPage, marks, mkPickMode, mkPanelOpen, mkVisible, toggleMarkVisible, openMarks, startMarkPick, mkLabel, mkInsertAt, saveMark, goToTypedMark, mkJumpValue, findMarkTarget, barJumpMark, gotoPage, jumps, jumpMode, jumpStart, jumpEnd, jumpLabel, jumpColor, jumpSize, jumpPlace, jumpPlaceMode, jumpPlacePoints, jumpToMark, jumpTargetMode, jumpEditId, jumpFlash, toggleJumpMode, saveJump, goJump, editJump, startJumpTarget, commitJumpTarget, startJumpPlace, commitJumpPlace, shownTargetMarks, jumpBoxStyle, jumpStripStyle, JUMP_COLORS, jumpMarkStyle,
     stripMode, setStripMode, stripHasSwitch, mkActiveId, stripActiveId, goMark,
     setTool, hlMode, hlPoints, hlRectHeight, jumpDragRect,
     mkStripGroups, mkStripOpenKey, goStripGroup, mkStripManual, mkStripPickKey, mkStripCurrentKey,
@@ -6170,8 +6208,9 @@ async function factoryResetViews() {
   songZoom.value = 1.0;
   hasSavedZoom.value = false;
   songFrame.value = false;
+  stretchFactor.value = 1;
   const s = await dbGetSong(song.id);
-  if (s) { s.frame = 0; await dbSaveSong(s); }
+  if (s) { s.frame = 0; s.stretch = 1; await dbSaveSong(s); }
   await afterPrefsChange('Všechny preference zobrazení smazány');
 }
 // Otočení stránky o delta stupňů (kladné = vpravo) — z TLAČÍTEK.
@@ -6441,7 +6480,9 @@ async function renderCurrent() {
   const pxPerUnit = geo.box.w > 0 ? geo.w / geo.box.w : 1;
   const gapsU = (info.gaps || []).map(([a, b]) => [a * ref.h, b * ref.h]);
   const targetH = framed ? framedHeight() : 0;
-  const wantUnits = targetH > geo.h ? (targetH - geo.h) / pxPerUnit : 0;
+  const wantUnits = targetH > geo.h
+    ? ((targetH - geo.h) / pxPerUnit) * stretchFactor.value
+    : 0;
   const plan = planStretch(geo.box, gapsU, wantUnits);
   stretchPlan.value = plan.totalH > geo.box.h + 0.5 ? plan : null;
   const extraU = plan.totalH - geo.box.h;
