@@ -5038,12 +5038,17 @@ function warpTransform(it) {
   return Math.abs(dy) > 0.05 ? `translate(0 ${dy.toFixed(2)})` : undefined;
 }
 // Posun v CSS px pro HTML overlay položený nad notami (tlačítka skoků, čísla
-// taktů). Vstupy jsou v souřadnicích vrstvy, výstup je hotová hodnota pro `top`.
+// taktů). Vstupy jsou v souřadnicích vrstvy, výstup je ČÍSLO v px (nikdy
+// string!) — volající k němu přičítá další px a teprve pak lepí 'px'.
+// ⚠️ Dřív vracelo string '0px'/'N px', takže `stretchDyPx(y) + 370` dalo
+// „0px370“ = neplatná hodnota a `top` se tiše zahodil. Tlačítko skoku i cíl
+// pak seděly vodorovně správně, ale svisle vždy na horní hraně stránky
+// (Jan, 13. 12. 2026: „tlačítko se vytváří na úplně jiné pozici“).
 function stretchDyPx(yLayer) {
   const p = stretchPlan.value;
-  if (!p) return '0px';
+  if (!p) return 0;
   const s = cssW.value / (cropBox.value.w || 1);
-  return (p.dyFor(yLayer) * s).toFixed(1) + 'px';
+  return p.dyFor(yLayer) * s;
 }
 // Nejsvětlejší barva v jednom řádku renderu = barva papíru. Mezery mezi systémy
 // jsou podle detekce BEZ inkoustu, takže se trefí i u nažloutlého skenu
