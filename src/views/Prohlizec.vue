@@ -279,18 +279,17 @@
          Dokud je otevřený, gesto dvěma prsty dělá POUZE zoom a posun
          (rotace je vypnutá) — Jan: „Při otevření nabídky zoomu se bude dělat
          zoom a změna pozice.“ -->
-    <div v-if="zoomPanelOpen" class="zoom-panel" data-panel="zoom" :style="panelStyle('zoom')">
+    <div v-if="zoomPanelOpen" class="zoom-panel zoom-panel-prefs" data-panel="zoom" :style="panelStyle('zoom')">
       <button class="panel-grip" title="Tažením přesuň panel, klepnutím zpět na výchozí místo"
               @pointerdown="panelDragStart($event, 'zoom')" @pointermove="panelDragMove"
               @pointerup="panelDragEnd" @pointercancel="panelDragEnd"
               @touchstart.stop.prevent="noopTouch" @touchmove.stop.prevent="noopTouch"
               @touchend.stop="noopTouch" @touchcancel.stop="noopTouch">⠿</button>
 
-      <!-- Vycentrovat a ukládání stavu jsou na HLAVNÍ LIŠTĚ (jsou to akce
-           k celému zobrazení, ne k zoomu) — a `clearPageView` je tam taky,
-           aby se tři ukládací akce nepletly dohromady v jednom panelu.
-           Panel zoomu teď obsahuje jen dvě tlačítka (− a +) — ať nezabírá
-           na obrazovce místo, které patří notám. -->
+      <!-- Vycentrovat je na HLAVNÍ LIŠTĚ a tovární reset v menu preferencí.
+           Ukládací ikony (zobrazení stránky / celé skladby) jsou i tady
+           (Jan, Dec 2026): po zoomu a posunu musí být uložení po ruce,
+           stejně jako v panelu rotace po otočení. -->
       <button class="zp-btn" @click="zoomOut" title="Oddálit">−</button>
       <span class="zp-val">{{ Math.round(zoom * 100) }} %</span>
       <button class="zp-btn" @click="zoomIn" title="Přiblížit">+</button>
@@ -300,6 +299,28 @@
            originál moc velký") — meze jsou v ZOOM_MIN/ZOOM_MAX. -->
       <button class="zp-btn num" @click="zoomOutBig" title="Oddálit po 10 %">−10</button>
       <button class="zp-btn num" @click="zoomInBig" title="Přiblížit po 10 %">+10</button>
+      <div class="prefs-row zoom-prefs-row">
+        <div class="prefs-slot">
+          <button class="zp-btn prefs-icon" :class="{ on: hasSavedPageView }"
+                  @click="savePageViewAsDefault" title="Uložit zobrazení této stránky">
+            <svg width="18" height="18" viewBox="0 0 24 24" :fill="hasSavedPageView ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h11l5 5v13H4z"/><path d="M15 3v5h5"/><path d="M9 13h6M9 17h4"/></svg>
+          </button>
+          <button v-if="hasSavedPageView" class="prefs-trash-badge" @click="deletePageView"
+                  title="Smazat uložené zobrazení této stránky">
+            <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l1 13h9l1-13"/></svg>
+          </button>
+        </div>
+        <div class="prefs-slot">
+          <button class="zp-btn prefs-icon" :class="{ on: hasSavedZoom }"
+                  @click="saveZoomAsDefault" title="Uložit zobrazení celé skladby">
+            <svg width="18" height="18" viewBox="0 0 24 24" :fill="hasSavedZoom ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.6 6.8 19.1l1-5.8L3.5 9.2 5.9.9z"/></svg>
+          </button>
+          <button v-if="hasSavedZoom" class="prefs-trash-badge" @click="deleteSongView"
+                  title="Smazat výchozí zobrazení celé skladby">
+            <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l1 13h9l1-13"/></svg>
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- MENU PREFERENCÍ — otevírá ho tlačítko „Vycentrovat“ na hlavní liště.
@@ -12631,6 +12652,22 @@ async function deleteBookmark(b) {
    šířku panelu, vycentrovaný, stejné ikony jako v menu preferencí. */
 .rot-panel .rot-prefs-row { flex-basis: 100%; justify-content: center; }
 .rot-panel .rot-prefs-row .prefs-icon { width: 40px; height: 40px; }
+/* Stejná řada je i v panelu zvětšení (Jan, Dec 2026) — po zoomu a posunu
+   musí být uložení po ruce. Panel proto smí zalomit na druhý řádek. */
+/* Šířku urči OBSAHEM, ne zbytkem do pravého okraje: absolutní box s left:50%
+   má k dispozici jen polovinu displeje, takže se zoom tlačítka zbytečně
+   lámala („+10“ samo na druhém řádku). Ukládací řada pak drží vlastní řádek. */
+.zoom-panel.zoom-panel-prefs { flex-wrap: wrap; width: max-content; max-width: 96vw; }
+.zoom-panel .zoom-prefs-row { flex-basis: 100%; justify-content: center; }
+.zoom-panel .zoom-prefs-row .prefs-icon { width: 40px; height: 40px; }
+/* Úzký telefon: zoom tlačítka se MUSÍ vejít na jeden řádek i s úchytem,
+   jinak se „+10“ samo zalomí nad ukládací řadu. Menší kruhy, menší mezery. */
+@media (max-width: 480px) {
+  .zoom-panel.zoom-panel-prefs { gap: 6px; padding: 7px 8px; }
+  .zoom-panel.zoom-panel-prefs .zp-btn { width: 40px; height: 40px; font-size: 1.15rem; }
+  .zoom-panel.zoom-panel-prefs .zp-btn.num.wide { width: 50px; }
+  .zoom-panel.zoom-panel-prefs .zp-val { min-width: 44px; }
+}
 /* Nabídka uložení (tlačítko diskety) — dvě plochá tlačítka s popisem. */
 .share-panel { flex-wrap: wrap; justify-content: center; max-width: min(96vw, 420px); }
 .share-panel .ap-share-btn { min-height: 40px; }
