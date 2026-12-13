@@ -313,7 +313,7 @@
         <div class="prefs-slot">
           <button class="zp-btn prefs-icon" :class="{ on: hasSavedZoom }"
                   @click="saveZoomAsDefault" title="Uložit zobrazení celé skladby">
-            <svg width="18" height="18" viewBox="0 0 24 24" :fill="hasSavedZoom ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.6 6.8 19.1l1-5.8L3.5 9.2 5.9.9z"/></svg>
+            <svg width="18" height="18" viewBox="0 0 24 24" :fill="hasSavedZoom ? 'currentColor' : 'none'" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.6 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z"/></svg>
           </button>
           <button v-if="hasSavedZoom" class="prefs-trash-badge" @click="deleteSongView"
                   title="Smazat výchozí zobrazení celé skladby">
