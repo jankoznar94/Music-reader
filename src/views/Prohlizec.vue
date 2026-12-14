@@ -930,6 +930,7 @@
           class="jump-on-btn"
           :class="{ selected: jumpSel && jumpSel.id === j.id && jumpSel.part === 'btn' }"
           :style="jumpBoxStyle(j)"
+          :data-jump-id="j.id"
           @click="goJump(j)"
           :title="'Skok na str. ' + withOffset(dispPage(j.toPage))"
         >{{ j.label }}</button>
@@ -5834,6 +5835,9 @@ const rotorStyle = computed(() => ({
   width: cssW.value + 'px',
   height: cssH.value + 'px',
   transform: 'translate(-50%, -50%)' + (rot.value ? ' rotate(' + rot.value + 'deg)' : ''),
+  // Úhel stránky pro POTOMKY, kteří se mají narovnat (tlačítka skoků).
+  // Hodnota je ve stupních, potomek si udělá `rotate(-1 * var(--rot))`.
+  '--rot': rot.value + 'deg',
 }));
 // Rozměry, jak stránka po otočení zabírá na obrazovce
 const visW = computed(() => Math.round(rotAvail(cssW.value, cssH.value, rot.value).w));
@@ -8962,8 +8966,16 @@ function onLayerDown(e) {
   if (jumpSel.value) {
     const p3 = toLayerCoords(e);
     const cur = jumpSelOnPage();
-    const inside = cur && p3.x >= cur.g.x - 6 && p3.x <= cur.g.x + cur.g.w + 6
+    const pageBoxHit = cur && p3.x >= cur.g.x - 6 && p3.x <= cur.g.x + cur.g.w + 6
       && p3.y >= cur.g.y - 6 && p3.y <= cur.g.y + cur.g.h + 6;
+    // Tlačítko skoku se NAROVNÁVÁ proti otočení papíru (`.jump-on-btn` má
+    // rotate(-rot)), takže při 90°/270° jeho VIDITELNÝ obdélník neodpovídá
+    // obdélníku v souřadnicích stránky. Když dotyk rovnou trefil tlačítko
+    // (má `pointer-events: auto` a `data-jump-id`), ber to jako zásah —
+    // jinak by tažení „chytlo“ tlačítko jen v půlce jeho plochy.
+    const onBtnEl = e.target && e.target.closest ? e.target.closest('.jump-on-btn') : null;
+    const inside = (cur && onBtnEl && cur.part === 'btn'
+      && onBtnEl.dataset.jumpId === String(cur.j.id)) || pageBoxHit;
     if (inside) {
       try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) { /* starší prohlížeč */ }
       _activePointerId = e.pointerId;
@@ -12902,6 +12914,13 @@ async function deleteBookmark(b) {
   font-weight: 700; font-size: clamp(0.7rem, 2vw, 0.95rem);
   line-height: 1.1; text-align: center; overflow: hidden;
   cursor: pointer; touch-action: manipulation;
+  /* Tlačítko se NAROVNÁ proti otočení papíru (Jan: „po vložení tlačítka pro
+     skok je tlačítko také obráceně, textem vzhůru nohama“). Kotva (střed
+     obdélníku) zůstává tam, kam ji uživatel naklepal; otáčí se jen obsah
+     tlačítka, takže popisek je čitelný v každé orientaci. Rotace je čistě
+     CSS → sleduje i živé otáčení prsty bez překreslení. */
+  transform: rotate(calc(-1 * var(--rot, 0deg)));
+  transform-origin: center center;
 }
 .jump-on-btn:active { background: var(--bg-elev2); border-color: var(--border); color: var(--text); }
 /* Náhled před uložením — čárkovaně, ať je jasné, že ještě není uložený
